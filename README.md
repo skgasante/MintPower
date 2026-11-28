@@ -4,32 +4,85 @@ A native GTK 3 desktop utility suite for Linux Mint Cinnamon. Version 0.5.5 incl
 
 ## Install and use
 
-### APT repository
+**Tested on Linux Mint 22.3 Cinnamon, 64-bit Intel or AMD.** Use an X11 session for global shortcuts, direct paste, and screen capture. To check your session, run `echo "$XDG_SESSION_TYPE"` in a terminal. If it prints `wayland`, select the Cinnamon X11 session at the sign-in screen for these features.
 
-Follow the [one-time repository setup](docs/install-apt.md), then install with `sudo apt install mintpower`. APT can apply future MintPower releases through the same repository.
+### Option 1 · Install the latest release
 
-### Debian package
+Download [MintPower 0.5.5 for Linux Mint](https://github.com/skgasante/MintPower/releases/download/v0.5.5/mintpower_0.5.5_all.deb). Open the folder containing the download in Nemo, right-click an empty area, choose **Open in Terminal**, and run:
 
-Use Linux Mint 22.3 Cinnamon with an X11 session for the full shortcut, clipboard and capture integration.
+```sh
+sudo apt update
+sudo apt install ./mintpower_0.5.5_all.deb
+mintpower --version
+```
 
-1. Download `mintpower_0.5.5_all.deb` from [GitHub Releases](https://github.com/skgasante/MintPower/releases).
-2. Open a terminal in the download folder and run:
+Keep the `./` so APT treats the filename as a local package. APT resolves dependencies from your existing Mint and Ubuntu repositories.
 
-   ```sh
-   sudo apt install ./mintpower_0.5.5_all.deb
-   ```
+<details>
+<summary>Download and verify the package from the terminal</summary>
 
-3. Open **MintPower** from the Cinnamon menu. The package registers free shortcuts on the first launch or next Cinnamon X11 sign-in, whichever comes first. This includes Super+V, Super+Period, and Super+Shift+S. No separate shortcut command is required.
+```sh
+sudo apt install curl
+(
+  set -eu
+  work=$(mktemp -d)
+  trap 'find "$work" -depth -delete' EXIT
+  cd "$work"
+  release=https://github.com/skgasante/MintPower/releases/download/v0.5.5
+  curl -fLO "$release/mintpower_0.5.5_all.deb"
+  curl -fLO "$release/SHA256SUMS"
+  sha256sum -c SHA256SUMS
+  chmod 755 "$work"
+  sudo apt install ./mintpower_0.5.5_all.deb
+)
+```
 
-APT can install the required and recommended packages from the distribution’s configured repositories. For local transcription and voice typing, also install `python3-pocketsphinx` and `pocketsphinx-en-us`. For optional file previews and sharing, install `nemo-preview` and `kdeconnect` respectively.
+The checksum check must report `OK` before installation starts. The temporary download directory is removed when the command finishes.
 
-To update MintPower itself, download the newer release and install its `.deb` with APT. To remove it, run `mintpower uninstall` as your regular user first, then `sudo apt remove mintpower`. Your MintPower settings and pinned history are retained.
+</details>
+
+### Option 2 · Use the signed APT repository
+
+For upgrades through APT, follow the [one-time repository setup](docs/install-apt.md). It walks through downloading the archive key, checking its fingerprint, adding the scoped source, and refreshing your package lists. Then run:
+
+```sh
+sudo apt install mintpower
+apt-cache policy mintpower
+```
+
+`apt-cache policy mintpower` shows the available and installed versions. If the GitHub release is newer than the APT candidate, use the GitHub package above to get that release.
+
+### First launch
+
+Open **MintPower** from the Cinnamon menu, or run `mintpower` as your regular user. Starting with 0.5.5, the package registers available shortcuts on the first launch or next Cinnamon X11 sign-in.
+
+| Shortcut | Opens |
+|---|---|
+| Super+Shift+S | Screen snipper and OCR |
+| Super+V | Clipboard Hub |
+| Super+Period | Emoji picker |
+
+If a shortcut is already assigned, MintPower preserves it. Open the utility from the app or choose another key in the **Desktop** tab. See the [full shortcut list](#keyboard-profile). Run `mintpower restore-shortcuts` as your regular user to undo the automatic setup.
+
+### Optional features
+
+| Feature | Install |
+|---|---|
+| Local English transcription and voice typing | `sudo apt install python3-pocketsphinx pocketsphinx-en-us` |
+| Nemo file previews | `sudo apt install nemo-preview` |
+| Local sharing with paired devices | `sudo apt install kdeconnect` |
+
+English screenshot OCR and FFmpeg are recommended dependencies installed by APT with its default settings. If you used `--no-install-recommends`, install them with `sudo apt install tesseract-ocr tesseract-ocr-eng ffmpeg pulseaudio-utils`.
+
+### Update or uninstall
+
+- **APT repository installs.** Run `sudo apt update`, then `sudo apt install --only-upgrade mintpower`.
+- **Direct downloads.** Install the new release's `.deb` with APT as above.
+- **Uninstall.** Run `mintpower uninstall` as your regular user to restore desktop integration, then run `sudo apt remove mintpower`. Your settings and pinned history are retained. To remove the APT source and key as well, see [repository removal](docs/install-apt.md#remove-the-package-and-repository).
 
 ### Development checkout
 
-Run `./mintpower-launch install` from a permanent checkout to use it directly. Run `./mintpower-launch uninstall` before switching to the Debian package or moving the checkout. The **Desktop** tab accepts GTK accelerator syntax, such as `<Super><Shift>m`.
-
-The sign-in option opens the settings window at login. The clipboard monitor starts automatically when the packaged setup has a MintPower clipboard binding. Awake releases its sleep inhibition when its panel closes.
+Clone the repository into a permanent directory and run `./mintpower-launch install` as your regular user. Start it with `./mintpower-launch`. Run `./mintpower-launch uninstall` before moving the checkout or switching to the Debian package.
 
 ## Project documentation
 

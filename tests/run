@@ -1,0 +1,7 @@
+#!/bin/sh
+set -eu
+cd "$(dirname "$0")/.."
+runtime=$(mktemp -d)
+trap 'rmdir "$runtime" 2>/dev/null || true' EXIT
+env XDG_RUNTIME_DIR="$runtime" XDG_CONFIG_HOME="$runtime/config" XDG_STATE_HOME="$runtime/state" XDG_CURRENT_DESKTOP= XDG_SESSION_TYPE=x11 GIO_USE_VFS=local NO_AT_BRIDGE=1 \
+    dbus-run-session -- env GSETTINGS_BACKEND=memory xvfb-run -a /usr/bin/python3 -m unittest discover -s tests -v

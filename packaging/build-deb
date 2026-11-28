@@ -1,0 +1,42 @@
+#!/bin/sh
+set -eu
+cd "$(dirname "$0")/.."
+version=$(/usr/bin/python3 -c 'from mintpower import VERSION; print(VERSION)')
+output=${1:-"dist/mintpower_${version}_all.deb"}
+stage=$(mktemp -d)
+trap 'rm -rf -- "$stage"' EXIT
+mkdir -p "$(dirname "$output")" "$stage/DEBIAN" "$stage/usr/bin" \
+    "$stage/usr/lib/mintpower/mintpower" "$stage/usr/share/applications" "$stage/usr/share/doc/mintpower"
+install -m 0755 mintpower-launch "$stage/usr/lib/mintpower/mintpower-launch"
+install -m 0644 mintpower/*.py mintpower/style.css "$stage/usr/lib/mintpower/mintpower/"
+mkdir -p "$stage/usr/lib/mintpower/mintpower/data"
+install -m 0644 mintpower/data/*.txt "$stage/usr/lib/mintpower/mintpower/data/"
+install -m 0644 README.md "$stage/usr/share/doc/mintpower/README.md"
+ln -s ../lib/mintpower/mintpower-launch "$stage/usr/bin/mintpower"
+cat >"$stage/DEBIAN/control" <<CONTROL
+Package: mintpower
+Version: $version
+Architecture: all
+Section: utils
+Priority: optional
+Maintainer: MintPower local build <mintpower@localhost>
+Depends: python3, python3-gi, python3-gi-cairo, gir1.2-gtk-3.0, xclip, libxtst6
+Recommends: cinnamon, gnome-screenshot, ffmpeg, wmctrl, x11-utils
+Suggests: copyq, nemo-preview, wireplumber, power-profiles-daemon, tesseract-ocr, tesseract-ocr-eng, python3-pocketsphinx, pocketsphinx-en-us, pulseaudio-utils, kdeconnect
+Description: On-demand GTK desktop utilities for Linux Mint Cinnamon
+ Includes screen capture, recording, clipboard transformations, Unicode search,
+ colour picking, application launching, window layouts, and system controls.
+CONTROL
+cat >"$stage/usr/share/applications/org.mintpower.Settings.desktop" <<'DESKTOP'
+[Desktop Entry]
+Type=Application
+Name=MintPower
+Comment=Desktop utilities and settings
+Exec=mintpower
+Icon=preferences-system
+Terminal=false
+Categories=Utility;
+DESKTOP
+export SOURCE_DATE_EPOCH=${SOURCE_DATE_EPOCH:-1795651200}
+find "$stage" -exec touch -h -d "@$SOURCE_DATE_EPOCH" {} +
+dpkg-deb --root-owner-group --build "$stage" "$output"

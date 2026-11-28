@@ -1,0 +1,60 @@
+#!/usr/bin/python3
+"""Verify the Awake button and stop path against the active Cinnamon session."""
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from mintpower.app import Application, Gio, GLib, Gtk, quit_module
+
+app = Application("awake")
+action = Gio.SimpleAction.new("quit", None)
+action.connect("activate", lambda *_: app.get_active_window().destroy())
+app.add_action(action)
+bus_name = "org.gnome.SessionManager"
+manager = Gio.DBusProxy.new_for_bus_sync(Gio.BusType.SESSION, Gio.DBusProxyFlags.NONE,
+                                         None, bus_name, "/org/gnome/SessionManager", bus_name, None)
+results = []
+
+
+def buttons(widget):
+    if isinstance(widget, Gtk.Button):
+        yield widget
+    if isinstance(widget, Gtk.Container):
+        for child in widget.get_children():
+            yield from buttons(child)
+
+
+def active():
+    for path in manager.GetInhibitors():
+        proxy = Gio.DBusProxy.new_for_bus_sync(Gio.BusType.SESSION, Gio.DBusProxyFlags.NONE,
+                                               None, bus_name, path, bus_name + ".Inhibitor", None)
+        if proxy.GetAppId() == "MintPower":
+            return True
+    return False
+
+
+def verify():
+    controls = {button.get_label(): button for button in buttons(app.get_active_window())}
+    controls["_Start Awake"].clicked()
+    results.append(active())
+    controls["S_top Awake"].clicked()
+    results.append(not active())
+    controls["_Start Awake"].clicked()
+    results.append(active())
+    quit_module("awake")
+    return GLib.SOURCE_REMOVE
+
+
+def timeout():
+    for window in app.get_windows():
+        window.destroy()
+    results.append(False)
+    return GLib.SOURCE_REMOVE
+
+
+assert not active(), "Close other MintPower Awake panels before this test"
+app.connect_after("activate", lambda *_: GLib.idle_add(verify))
+GLib.timeout_add_seconds(5, timeout)
+app.run(["mintpower-awake-test"])
+print(f"Start, stop, restart: {results}. Inhibitor released after remote close: {not active()}.")
+assert results == [True, True, True] and not active()

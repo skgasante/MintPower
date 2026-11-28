@@ -1,0 +1,25 @@
+#!/bin/sh
+set -eu
+cd "$(dirname "$0")/.."
+xvfb-run -a /usr/bin/python3 - <<'PY'
+import os
+from pathlib import Path
+import subprocess
+import tempfile
+from time import sleep
+
+from mintpower.app import desktop
+
+with tempfile.TemporaryDirectory() as directory:
+    target = str(Path(directory) / "test.mkv")
+    arguments = desktop.recording_args(os.environ["DISPLAY"], 320, 240, 0, 0, 15, None, target)
+    with subprocess.Popen(arguments, stdin=subprocess.PIPE, stderr=subprocess.PIPE) as process:
+        sleep(1.5)
+        _, errors = process.communicate(b"q\n", timeout=8)
+        assert process.returncode == 0, errors
+    details = subprocess.check_output(["ffprobe", "-v", "error", "-select_streams", "v:0",
+                                       "-show_entries", "stream=width,height,codec_name",
+                                       "-of", "csv=p=0", target], text=True).strip()
+    assert details == "h264,320,240", details
+    print(f"Recorded and finalised synthetic X11 clip: {details}")
+PY

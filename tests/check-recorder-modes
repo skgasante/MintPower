@@ -1,0 +1,7 @@
+#!/bin/sh
+set -eu
+cd "$(dirname "$0")/.."
+runtime=$(mktemp -d)
+trap 'rm -rf -- "$runtime"' EXIT
+env NO_AT_BRIDGE=1 GIO_USE_VFS=local XDG_RUNTIME_DIR="$runtime" XDG_STATE_HOME="$runtime/state" PULSE_SERVER="unix:$runtime/pulse/native" \
+    dbus-run-session -- xvfb-run -a timeout 35s /usr/bin/python3 tests/recorder_modes_e2e.py

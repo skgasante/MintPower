@@ -1,0 +1,18 @@
+#!/bin/sh
+set -eu
+cd "$(dirname "$0")/.."
+runtime=$(mktemp -d)
+env XDG_RUNTIME_DIR="$runtime" XDG_CONFIG_HOME="$runtime/config" XDG_STATE_HOME="$runtime/state" XDG_CURRENT_DESKTOP= XDG_SESSION_TYPE=x11 GIO_USE_VFS=local NO_AT_BRIDGE=1 \
+  dbus-run-session -- xvfb-run -a -s '-screen 0 900x660x24' sh -ec '
+    /usr/bin/python3 tests/visual_capture.py "$@"
+    tool=$(command -v xclip || true)
+    if [ -z "$tool" ]; then
+      tool="$PWD/.local-tools/clipboard/usr/bin/xclip"
+    fi
+    if [ "${2-}" = quick ]; then
+      "$tool" -o -selection clipboard -target image/png > "$XDG_RUNTIME_DIR/after-close.png"
+      file "$XDG_RUNTIME_DIR/after-close.png" | rg "PNG image data, 640 x 301"
+    elif [ "${2-}" = direct-ocr ]; then
+      "$tool" -o -selection clipboard -target UTF8_STRING | rg "MINTPOWER 123"
+    fi
+  ' sh "$@"

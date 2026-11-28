@@ -1,0 +1,67 @@
+#!/usr/bin/python3
+"""Exercise real Cinnamon shortcuts. Clipboard panels close without stopping history."""
+
+import ctypes
+from ctypes.util import find_library
+import re
+import subprocess
+import time
+
+x11 = ctypes.CDLL(find_library("X11"))
+xtest = ctypes.CDLL(find_library("Xtst"))
+
+
+def binding(library, name, arguments, result):
+    function = getattr(library, name)
+    function.argtypes = arguments
+    function.restype = result
+    return function
+
+
+C = ctypes
+display = binding(x11, "XOpenDisplay", [C.c_char_p], C.c_void_p)(None)
+assert display, "Run this check inside the active X11 Cinnamon session."
+keysym = binding(x11, "XStringToKeysym", [C.c_char_p], C.c_ulong)
+keycode = binding(x11, "XKeysymToKeycode", [C.c_void_p, C.c_ulong], C.c_ubyte)
+send = binding(xtest, "XTestFakeKeyEvent", [C.c_void_p, C.c_uint, C.c_int, C.c_ulong], C.c_int)
+flush = binding(x11, "XFlush", [C.c_void_p], C.c_int)
+
+
+def press(*symbols):
+    codes = [keycode(display, keysym(symbol.encode())) for symbol in symbols]
+    assert all(codes)
+    for code in codes:
+        send(display, code, 1, 0)
+    for code in reversed(codes):
+        send(display, code, 0, 0)
+    flush(display)
+
+
+def title_of_active():
+    root = subprocess.check_output(["xprop", "-root", "_NET_ACTIVE_WINDOW"], text=True)
+    match = re.search(r"0x[0-9a-f]+", root)
+    if not match or match[0] == "0x0":
+        return ""
+    result = subprocess.run(["xprop", "-id", match[0], "_NET_WM_NAME"],
+                            stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True)
+    return result.stdout
+
+
+for keys, title in (
+    (("Super_L", "v"), "Clipboard Hub"),
+    (("Super_L", "period"), "Emoji Picker"),
+    (("Super_L", "Shift_L", "s"), "MintPower Capture"),
+    (("Alt_L", "space"), "Command Centre"),
+    (("Super_L", "z"), "Window Layouts"),
+    (("Super_L", "h"), "Voice Typing"),
+):
+    press(*keys)
+    for _ in range(40):
+        if f'"{title}"' in title_of_active():
+            break
+        time.sleep(.1)
+    else:
+        raise SystemExit(f"{'+'.join(keys)} did not focus {title}")
+    print(f"{'+'.join(keys)} → {title}")
+    press("Escape")
+    time.sleep(.25)

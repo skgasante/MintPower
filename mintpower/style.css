@@ -1,0 +1,66 @@
+.mintpower { font-size: 10.5pt; }
+.mintpower .title-band {
+  padding: 20px 22px;
+  border-radius: 14px;
+  border: 1px solid alpha(@theme_selected_bg_color, 0.30);
+  background-image: linear-gradient(112deg, alpha(@theme_selected_bg_color, 0.18), alpha(@theme_selected_bg_color, 0.04));
+}
+.mintpower .display-title { font-size: 24pt; font-weight: bold; }
+.mintpower notebook { border: 0; background: transparent; }
+.mintpower notebook > header { background: transparent; border-width: 0 0 1px; }
+.mintpower notebook > stack { background: transparent; }
+.mintpower .module-card {
+  padding: 10px 12px;
+  border: 1px solid alpha(@theme_fg_color, 0.15);
+  border-radius: 10px;
+  background-color: alpha(@theme_fg_color, 0.035);
+}
+.mintpower .module-icon {
+  background-color: alpha(@theme_selected_bg_color, 0.16);
+  color: @theme_fg_color;
+  border-radius: 10px;
+  padding: 8px;
+}
+.mintpower .module-title { font-weight: bold; }
+.mintpower entry, .mintpower button { border-radius: 7px; }
+.mintpower radiobutton {
+  padding: 5px 9px;
+  border-radius: 15px;
+  background-color: alpha(@theme_fg_color, 0.055);
+}
+.mintpower radiobutton:checked {
+  background-color: alpha(@theme_selected_bg_color, 0.22);
+}
+.mintpower .module-card {
+  padding: 13px 14px;
+  border-radius: 13px;
+  background-image: linear-gradient(145deg, alpha(@theme_selected_bg_color, 0.075), transparent 65%);
+}
+.mintpower .module-card:hover { border-color: alpha(@theme_selected_bg_color, 0.48); }
+.mintpower .timer-display { font-size: 42pt; font-weight: bold; padding: 14px; }
+.mintpower .caption-text { font-size: 13pt; }
+.mintpower .speech-status { font-weight: bold; }
+.mintpower .emoji-tile { font-size: 19pt; min-width: 34px; min-height: 37px; padding: 2px; }
+.mintpower .snip-toolbar {
+  padding: 7px;
+  border-radius: 13px;
+  background: @theme_bg_color;
+  border: 1px solid alpha(@theme_fg_color, .30);
+  box-shadow: 0 5px 22px alpha(black, .52);
+}
+.mintpower .snip-helper { color: white; background: rgba(10, 18, 24, .84); padding: 8px 14px; border-radius: 9px; }
+.mintpower .snip-review-toolbar { padding: 5px; }
+.mintpower .snip-text-panel {
+  border: 1px solid alpha(@theme_selected_bg_color, .40);
+  border-radius: 10px;
+  background-color: alpha(@theme_selected_bg_color, .08);
+}
+.mintpower .icon-tool { min-width: 25px; min-height: 26px; padding: 3px 5px; }
+.mintpower .capture-toolbar { padding: 4px; }
+.mintpower .capture-timer { font-family: monospace; }
+.mintpower .record-action image { color: #c63e45; }
+.mintpower .record-option:checked {
+  background-image: none;
+  background-color: alpha(@theme_selected_bg_color, .25);
+  border-color: @theme_selected_bg_color;
+}

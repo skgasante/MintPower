@@ -1,0 +1,84 @@
+# MintPower
+
+A native GTK 3 desktop utility suite for Linux Mint Cinnamon. Version 0.5.3 includes a compact recorder with video, audio and offline transcript modes.
+
+## Install and use
+
+Requires distro Python 3, PyGObject, GTK 3 and Cinnamon. GNOME Screenshot is an optional fallback capture backend.
+
+Run `./mintpower-launch install` from a permanent personal copy of the project. Open **MintPower** from the Cinnamon menu or press **Super+Shift+M**. If that shortcut is taken, the launcher remains available and settings can assign another. The Desktop tab accepts GTK accelerator syntax, such as `<Super><Shift>m`. Leave the field empty to clear the MintPower shortcut.
+
+Run `./mintpower-launch uninstall` before moving or removing the source directory. This removes the launcher, optional startup entry and MintPower’s shortcut. Settings are retained under `$XDG_CONFIG_HOME/mintpower` or `~/.config/mintpower`. Export them from **Data and diagnostics** before deleting that directory if you want a backup.
+
+By default, MintPower has no login process. The sign-in option opens the settings window on login. Applications can hold clipboard contents, and the desktop clipboard manager can persist items copied from MintPower according to its own configuration. Screen capture is delegated to installed applications and follows their preferences. Awake releases its session inhibition when its panel closes.
+
+## Project documentation
+
+- [System and reuse assessment](docs/assessment.md)
+- [Architecture and integration](docs/architecture.md)
+- [Roadmap and implementation tracker](docs/roadmap.md)
+- [Test plan and evidence](docs/testing.md)
+
+## Optional integrations and packaging
+
+X11 Window Layouts use wmctrl. Screen Recorder uses FFmpeg and libx264, with optional PulseAudio-compatible PipeWire sources. File Preview uses Nemo Preview for allowlisted formats. Hardware Centre uses WirePlumber and Power Profiles Daemon where available. Mouse Finder and Screen Ruler use PyGObject Cairo.
+
+Run ./packaging/build-deb to build a Debian binary in dist/. The package provides a system desktop entry and uses no maintainer scripts. For per-user shortcuts, run mintpower install, and run mintpower uninstall before removing the package. Remove the checkout’s user integration before switching to the packaged version.
+
+Workspace records live in a separate private JSON file beside the settings. Stored targets open after you press Launch. Settings import and export cover module switches and startup.
+
+Where available, Super+Z opens Window Layouts and Super+H opens Voice Typing. Opening the Voice Typing panel does not start audio capture. Speech starts only after pressing Start listening. Quick Share requires installed KDE Connect and a paired peer, and asks before each send. Focus notification suppression is opt-in.
+
+See the [light](docs/settings-Mint-Y-Aqua.png) and [dark](docs/settings-Mint-Y-Dark-Aqua.png) launcher previews.
+
+Screen Studio can copy captures without retaining them in MintPower. If you save a file, its path appears in local history until you clear it. The optional save and notification switches apply to the current panel session. The system clipboard manager follows its own retention rules.
+
+## Keyboard profile
+
+Use ./mintpower-launch shortcut-profile to enable the desktop profile. This X11 profile is active on the development ZBook.
+
+| Shortcut | Action |
+|---|---|
+| Super+Shift+S | Open the fullscreen visual snipping toolbar. |
+| Super+V | Open MintPower clipboard history. Click a row or press Enter to paste into the previous X11 window. |
+| Super+Period | Open the Emoji tab directly. Clicking an emoji pastes it into the original X11 window and leaves the picker open for another selection. |
+| Alt+Space | Open Command Centre. |
+| Alt+Shift+Space | Open Cinnamon’s window menu. |
+| Super+Shift+A | Open the Cinnamon Sound applet menu on the development ZBook. |
+| Super+Z | Open Window Layouts. |
+| Super+H | Open Voice Typing without starting the microphone. |
+| Space on a selected Nemo file | Open Nemo Preview. |
+| Super+Shift+M | Open MintPower settings. |
+
+The shortcut profile pauses CopyQ by cleanly quitting its server and moving its user-level startup entry aside. Its package and database are kept. MintPower records clipboard changes in one event-driven user process. History is session-only by default and skips recognised sensitive clipboard formats. Unmarked secrets can still be captured. Pause history before copying sensitive text. Optional text-only persistence stores an unencrypted, user-only file. It can be disabled and cleared from the panel.
+
+The command ./mintpower-launch restore-shortcuts restores the displaced bindings and CopyQ startup. Normal suite uninstall also restores the profile.
+
+A normal snip copies the image and saves a private PNG in your Pictures folder under MintPower, without opening an editor. Select OCR Text before dragging to copy recognised English text directly. Enable Studio in the snip toolbar to open the captured image in the full editor. Studio provides selectable OCR results and Edit Tools for annotations, crop, resize, erasing, blur and pixelation. Crop and resize apply existing marks and reset the annotation undo stack. Window capture uses visible desktop pixels in the selected bounds. Wayland and multi-monitor scaling still require separate validation.
+
+[Capture toolbar](docs/capture-overlay.png) · [Capture review](docs/capture-review.png)
+
+Direct paste checks that the original window regained focus and that the selected clipboard owner is still current. It leaves the item on the clipboard if focus changes. For known Linux terminals, single-line text and emoji use the terminal paste shortcut. Multiline terminal text asks for confirmation before sending a paste. Files, images, and unsupported control characters are left on the clipboard for explicit paste in terminals. Copy only is also available in history.
+
+## Recorder
+
+Open the snipper with **Super+Shift+S** and click the record icon. Immediately after Record are independent toggles for Microphone, Device audio, Transcription and Screen video. An additional toggle keeps an audio file with an audio-only transcript. Hover over an icon for its name and state. On X11, the toolbar opens at the top centre of the monitor under the pointer. The gear opens settings below it. Recorder selections are saved automatically and restored the next time you open it.
+
+- **Video** saves an MKV to Videos/MintPower. Leave both audio inputs off for silent video.
+- **Audio only** saves AAC in an M4A file to Music/MintPower when Screen video and Transcription are off. Enable Microphone and Device audio together to mix both. The recorder uses the Cinnamon default input and playback device.
+- **Transcript only** saves TXT or Markdown to Documents/MintPower when Screen video is off and Transcription is on. PocketSphinx recognises English offline and the recorder streams audio directly to the recogniser without writing a media file. Enable Screen video and Transcription to save video with a separate transcript. To save M4A with a transcript, turn Screen video off and enable Keep audio with transcript.
+- The square **Stop** button finalises and saves automatically. **Cancel** discards the current capture. The same cross closes the toolbar when idle.
+
+Video requires X11. Audio and transcription require a PulseAudio-compatible audio service. On the development checkout, the local PocketSphinx installation can be reused. Debian package users need the optional `python3-pocketsphinx` and `pocketsphinx-en-us` packages for transcription.
+
+[Recorder toolbar](docs/recorder-toolbar.png)
+
+## Feedback and startup
+
+Clipboard history closes after a paste, and reopening it reuses its existing window. Super+Period opens the single emoji picker, which stays open while you select more emoji. Super+Period from another window retargets the picker. Images are stored as bounded PNG data and are pasteable in apps that accept images. Emoji insertion is silent. OCR and clipboard actions use small, local toasts that omit the contents. Screenshots and recordings keep native desktop notifications, which Cinnamon Do Not Disturb can suppress.
+
+When the Desktop setting is enabled, the settings window starts minimized at sign-in. Opening MintPower normally restores it. On the development machine this setting is now enabled.
+
+## Licensing
+
+MintPower’s original source is published for viewing. A project-wide reuse licence has yet to be selected. Bundled Unicode emoji data is covered by the [Unicode licence](mintpower/data/UNICODE-LICENSE.txt).

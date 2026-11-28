@@ -1,0 +1,56 @@
+#!/bin/sh
+set -eu
+cd "$(dirname "$0")/.."
+work=$(mktemp -d)
+trap 'gpgconf --homedir "$work/keys" --kill gpg-agent 2>/dev/null || true; find "$work" -depth -delete' EXIT
+mkdir -m 700 "$work/keys"
+export GNUPGHOME="$work/keys"
+gpg --batch --pinentry-mode loopback --passphrase '' --quick-generate-key 'MintPower repository test' ed25519 sign 1d
+fingerprint=$(gpg --with-colons --list-keys | awk -F: '$1 == "fpr" {print $10; exit}')
+./packaging/build-deb "$work/mintpower.deb"
+./packaging/build-apt-repo "$work/archive" "$fingerprint" "$work/mintpower.deb"
+
+mkdir -p "$work/apt/lists/partial" "$work/apt/cache/archives/partial" "$work/apt/empty"
+touch "$work/apt/status"
+sources="$work/apt/test.sources"
+cat > "$sources" <<SOURCES
+Types: deb
+URIs: file:$work/archive
+Suites: noble
+Components: main
+Architectures: amd64
+Signed-By: $work/archive/mintpower-archive-keyring.gpg
+SOURCES
+cat > "$work/apt/apt.conf" <<CONFIG
+Dir::Etc::sourcelist "$sources";
+Dir::Etc::sourceparts "$work/apt/empty";
+Dir::Etc::preferences "/dev/null";
+Dir::Etc::preferencesparts "$work/apt/empty";
+Dir::State "$work/apt";
+Dir::State::status "$work/apt/status";
+Dir::Cache "$work/apt/cache";
+APT::Architecture "amd64";
+APT::Update::Error-Mode "any";
+CONFIG
+export APT_CONFIG="$work/apt/apt.conf"
+apt-get update
+mkdir "$work/download"
+(cd "$work/download" && apt-get download mintpower)
+cmp "$work/mintpower.deb" "$work/download"/mintpower_*_all.deb
+sed -i '/^Signed-By:/c\Signed-By: /usr/share/keyrings/ubuntu-archive-keyring.gpg' "$sources"
+if apt-get update >"$work/wrong-key.log" 2>&1; then
+    echo "APT accepted the repository with the wrong key." >&2
+    exit 1
+fi
+rg -q 'NO_PUBKEY' "$work/wrong-key.log"
+sed -i "s|^Signed-By:.*|Signed-By: $work/archive/mintpower-archive-keyring.gpg|" "$sources"
+apt-get update >/dev/null
+archive_deb=$(find "$work/archive/pool" -type f -name '*.deb')
+printf 'changed' | dd of="$archive_deb" conv=notrunc status=none
+mkdir "$work/tampered"
+if (cd "$work/tampered" && apt-get download mintpower) >"$work/corrupt.log" 2>&1; then
+    echo "APT accepted a modified package." >&2
+    exit 1
+fi
+rg -q 'Hash Sum mismatch' "$work/corrupt.log"
+echo "APT downloaded MintPower by name and rejected an unrelated key and a modified package."

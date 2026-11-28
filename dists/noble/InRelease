@@ -1,0 +1,30 @@
+-----BEGIN PGP SIGNED MESSAGE-----
+Hash: SHA512
+
+Architectures: amd64
+Codename: noble
+Components: main
+Date: Sat, 28 Nov 2026 15:04:13 +0000
+Label: MintPower
+Origin: MintPower
+Suite: noble
+MD5Sum:
+ e50bec4d849f0d73d018372cfeab3463              927 main/binary-amd64/Packages
+ 604ed5525f7b5f9eb4c2e7bcd55a9144              625 main/binary-amd64/Packages.gz
+SHA1:
+ f776350ee353ed705d4b74a8fa51a7d241069e35              927 main/binary-amd64/Packages
+ 6ad7b304d6bad9eb59512f676c7fecb6266a52f9              625 main/binary-amd64/Packages.gz
+SHA256:
+ 357771759bf7deb53825be7a70fe08e016024bc1a0e845479ce1eca9268b8f36              927 main/binary-amd64/Packages
+ fcbd62a96ee7470ecaa0c947aceee9c0c2e76c85929c9325f397e86a59a4c7b0              625 main/binary-amd64/Packages.gz
+SHA512:
+ c67af539f26c793760f8b04e724256de69b3178a7f57842ec0a9fee34a8bd3734742c4dc01818187a3e0f54608e1ed91638ff02e4b87649d5d00e77c1bff905b              927 main/binary-amd64/Packages
+ 4062d42ebad5382f1ec85412e97334261782f4bee2c9b8c549e9c4c0b8573341f7a506a5400257e55536b534d3114c9ad53eec730c877ed815bbce229196edb5              625 main/binary-amd64/Packages.gz
+Valid-Until: Fri, 26 Feb 2027 15:04:13 +0000
+-----BEGIN PGP SIGNATURE-----
+
+iHUEARYKAB0WIQRn+K3rRyhuvevL3EkjJpRauGH2CgUCawrtbQAKCRAjJpRauGH2
+ChWxAQDDs/0XclZWW2VKLF2i0MwPS2gi83aK+CcSfZcLwPufTAD/QepR5scgUpbZ
+2fp1UTurHwoGRZsyBRkFyhNVwTRhjgw=
+=2Lgo
+-----END PGP SIGNATURE-----

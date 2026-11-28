@@ -15,10 +15,11 @@ Download the archive key and compare its full fingerprint before installing it. 
 ```sh
 (
   set -eu
-  key=$(mktemp)
-  trap 'rm "$key"' EXIT
+  work=$(mktemp -d)
+  trap 'find "$work" -depth -delete' EXIT
+  key="$work/mintpower-archive-keyring.gpg"
   curl -fsSL https://skgasante.github.io/MintPower/mintpower-archive-keyring.gpg -o "$key"
-  fingerprint=$(gpg --show-keys --with-colons "$key" | awk -F: '$1 == "fpr" {print $10}')
+  fingerprint=$(gpg --homedir "$work" --no-keyring --show-keys --with-colons "$key" | awk -F: '$1 == "fpr" {print $10}')
   if [ "$fingerprint" != '67F8ADEB47286EBDEBCBDC492326945AB861F60A' ]; then
     printf 'MintPower archive key fingerprint mismatch.\n' >&2
     exit 1

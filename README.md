@@ -4,6 +4,10 @@ A native GTK 3 desktop utility suite for Linux Mint Cinnamon. Version 0.5.4 incl
 
 ## Install and use
 
+### APT repository
+
+Follow the [one-time repository setup](docs/install-apt.md), then install with `sudo apt install mintpower`. APT can apply future MintPower releases through the same repository.
+
 ### Debian package
 
 Use Linux Mint 22.3 Cinnamon with an X11 session for the full shortcut, clipboard and capture integration.

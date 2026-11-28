@@ -64,3 +64,22 @@
   background-color: alpha(@theme_selected_bg_color, .25);
   border-color: @theme_selected_bg_color;
 }
+.mintpower .clipboard-item .clipboard-pinned {
+  color: @theme_selected_bg_color;
+  border-color: alpha(@theme_selected_bg_color, .55);
+}
+.mintpower .emoji-filter { min-width: 26px; min-height: 28px; padding: 2px 3px; }
+.mintpower .emoji-filter:checked {
+  background-image: none;
+  background-color: alpha(@theme_selected_bg_color, .23);
+  border-color: @theme_selected_bg_color;
+}
+.mintpower .clipboard-preview {
+  background-color: alpha(@theme_fg_color, .06);
+  border-radius: 6px;
+}
+.mintpower .clipboard-history-list row:selected {
+  color: @theme_fg_color;
+  background-color: alpha(@theme_selected_bg_color, .18);
+}
+.mintpower .emoji-section-heading { font-weight: bold; padding: 3px 0; }

@@ -67,7 +67,6 @@ class Application(Gtk.Application):
             self.clipboard_monitor = clipboard_hub.Monitor()
             if self.clipboard_monitor.handler:
                 self.hold()
-                self.clipboard_monitor.owner_changed()
         return self.clipboard_monitor
 
     def do_shutdown(self):
@@ -99,7 +98,14 @@ class Application(Gtk.Application):
             window.connect("destroy", lambda *_: setattr(self, "picker_window", None))
         if self.module == "emoji":
             window.set_keep_above(True)
-        window.set_default_size(790 if not self.module else 530, 620 if not self.module else 380)
+        if self.module is None:
+            window.set_default_size(790, 620)
+        elif self.module == "clipboard":
+            window.set_default_size(690, 565)
+        elif self.module == "emoji":
+            window.set_default_size(560, 420)
+        else:
+            window.set_default_size(530, 380)
         window.get_style_context().add_class("mintpower")
         provider = Gtk.CssProvider()
         try:

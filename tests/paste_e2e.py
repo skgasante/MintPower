@@ -54,6 +54,10 @@ def mouse_click(widget):
     _, root_x, root_y = handle.get_origin()
     x, y = widget.translate_coordinates(window, widget.get_allocated_width() // 2,
                                         widget.get_allocated_height() // 2)
+    mouse_at(root_x + x, root_y + y)
+
+
+def mouse_at(x, y):
     x11, xtst = paste_x11.api()
     xtst.XTestFakeMotionEvent.argtypes = (C.c_void_p, C.c_int, C.c_int, C.c_int, C.c_ulong)
     xtst.XTestFakeMotionEvent.restype = C.c_int
@@ -62,7 +66,7 @@ def mouse_click(widget):
     display = x11.XOpenDisplay(None)
     assert display
     try:
-        xtst.XTestFakeMotionEvent(display, -1, root_x + x, root_y + y, 0)
+        xtst.XTestFakeMotionEvent(display, -1, x, y, 0)
         xtst.XTestFakeButtonEvent(display, 1, 1, 0)
         xtst.XTestFakeButtonEvent(display, 1, 0, 0)
     finally:
@@ -78,17 +82,24 @@ def open_picker(click):
          click, "Picker failed to take focus")
 
 
-def click_text_row():
+def click_text_row(pinned=False):
     panel = app.get_active_window()
     row = next(widget for widget in descendants(panel) if isinstance(widget, Gtk.ListBoxRow)
                and getattr(getattr(widget, "item", None), "value", None) == test_text)
+    if not pinned:
+        pin = next(widget for widget in descendants(row) if isinstance(widget, Gtk.Button)
+                   and widget.get_accessible().get_name() == "Pin item")
+        mouse_click(pin)
+        wait(lambda: row.item.pinned and app.picker_window is panel, lambda: click_text_row(True),
+             "Clicking the row pin did not pin the item and keep history open")
+        return
     mouse_click(row)
     wait(lambda: target_text() == test_text, assert_text, "Clicking history did not paste into the text field")
 
 def click_emoji(glyph="😀"):
     panel = app.get_active_window()
     tile = next(widget for widget in descendants(panel)
-                if isinstance(widget, Gtk.Button) and widget.get_label() == glyph)
+                if isinstance(widget, Gtk.Button) and widget.get_mapped() and widget.get_label() == glyph)
     mouse_click(tile)
 
 
@@ -112,7 +123,8 @@ def click_image():
     row = next(widget for widget in descendants(panel) if isinstance(widget, Gtk.ListBoxRow)
                and getattr(getattr(widget, "item", None), "kind", None) == "image")
     mouse_click(row)
-    wait(lambda: target_output.with_suffix(".png").is_file(), check_image, "Image paste did not reach the receiver")
+    result = target_output.with_suffix(".png")
+    wait(lambda: result.is_file() and result.stat().st_size > 0, check_image, "Image paste did not reach the receiver")
 
 
 def check_image():
@@ -253,10 +265,60 @@ def start_repeated_pick():
         wait(lambda: target_text() == "😀😂", finished, "Second emoji did not reach the same text target")
 
     def finished():
+        from unittest.mock import patch
+
+        window = app.picker_window
+        app.activate()
+        popovers = []
+        original = Gtk.Popover.new
+
+        def capture(relative):
+            popup = original(relative)
+            popovers.append(popup)
+            return popup
+
+        def open_palette():
+            app.clipboard_search.set_text("waving hand")
+            GLib.timeout_add(300, click_base)
+
+        def click_base():
+            patcher = patch("mintpower.clipboard_hub.Gtk.Popover.new", side_effect=capture)
+            patcher.start()
+            click_emoji("👋")
+
+            def choose_variant():
+                patcher.stop()
+                assert target_text() == "😀😂"
+                tile = next(widget for widget in descendants(popovers[0])
+                            if isinstance(widget, Gtk.Button) and widget.get_label() == "👋🏾")
+                mouse_click(tile)
+                wait(lambda: target_text() == "😀😂👋🏾", verify_tone, "Selected skin tone did not paste")
+
+            wait(lambda: popovers and popovers[0].get_mapped(), choose_variant, "Skin-tone chooser did not open")
+            return GLib.SOURCE_REMOVE
+
+        wait(window.is_active, open_palette, "Picker did not refocus before the skin-tone test")
+
+    def verify_tone():
         assert app.get_active_window() and app.get_active_window().get_visible()
         assert paste_x11.active_window() == target_id
-        verified.append("Two clicks pasted different emoji into the same app without reopening the picker")
-        app.quit()
+        verified.append("Repeated emoji and the chosen skin-tone variant pasted into the same app")
+        window = app.picker_window
+        area = window.get_display().get_monitor_at_window(window.get_window()).get_geometry()
+        x, y = window.get_position()
+        width, height = window.get_size()
+        point = next((px, py) for px, py in ((area.x + 12, area.y + 12),
+                                            (area.x + area.width - 12, area.y + area.height - 12))
+                     if not (x <= px < x + width and y <= py < y + height))
+        app.hold()
+        mouse_at(*point)
+
+        def dismissed():
+            verified.append("An outside mouse click dismissed the picker after focus had already returned")
+            app.release()
+            app.quit()
+
+        wait(lambda: app.picker_window is None, dismissed, "Outside click did not dismiss the emoji picker")
 
     wait(lambda: bool(app.get_active_window() and app.get_active_window().is_active()),
          first, "Standalone emoji picker failed to get focus")

@@ -1,16 +1,31 @@
 # MintPower
 
-A native GTK 3 desktop utility suite for Linux Mint Cinnamon. Version 0.5.3 includes a compact recorder with video, audio and offline transcript modes.
+A native GTK 3 desktop utility suite for Linux Mint Cinnamon. Version 0.5.4 includes a compact recorder with video, audio and offline transcript modes.
 
 ## Install and use
 
-Requires distro Python 3, PyGObject, GTK 3 and Cinnamon. GNOME Screenshot is an optional fallback capture backend.
+### Debian package
 
-Run `./mintpower-launch install` from a permanent personal copy of the project. Open **MintPower** from the Cinnamon menu or press **Super+Shift+M**. If that shortcut is taken, the launcher remains available and settings can assign another. The Desktop tab accepts GTK accelerator syntax, such as `<Super><Shift>m`. Leave the field empty to clear the MintPower shortcut.
+Use Linux Mint 22.3 Cinnamon with an X11 session for the full shortcut, clipboard and capture integration.
 
-Run `./mintpower-launch uninstall` before moving or removing the source directory. This removes the launcher, optional startup entry and MintPower’s shortcut. Settings are retained under `$XDG_CONFIG_HOME/mintpower` or `~/.config/mintpower`. Export them from **Data and diagnostics** before deleting that directory if you want a backup.
+1. Download `mintpower_0.5.4_all.deb` from [GitHub Releases](https://github.com/skgasante/MintPower/releases).
+2. Open a terminal in the download folder and run:
 
-By default, MintPower has no login process. The sign-in option opens the settings window on login. Applications can hold clipboard contents, and the desktop clipboard manager can persist items copied from MintPower according to its own configuration. Screen capture is delegated to installed applications and follows their preferences. Awake releases its session inhibition when its panel closes.
+   ```sh
+   sudo apt install ./mintpower_0.5.4_all.deb
+   ```
+
+3. Open **MintPower** from the Cinnamon menu. To register the standard per-user shortcuts, run `mintpower install` as your regular user. For Super+V, Super+Period and Super+Shift+S, opt in with `mintpower shortcut-profile`. See [Keyboard profile](#keyboard-profile) for the shortcuts this changes and how to restore them.
+
+APT can install the required and recommended packages from the distribution’s configured repositories. For local transcription and voice typing, also install `python3-pocketsphinx` and `pocketsphinx-en-us`. For optional file previews and sharing, install `nemo-preview` and `kdeconnect` respectively.
+
+To update MintPower itself, download the newer release and install its `.deb` with APT. To remove it, run `mintpower uninstall` as your regular user first, then `sudo apt remove mintpower`. Your MintPower settings and pinned history are retained.
+
+### Development checkout
+
+Run `./mintpower-launch install` from a permanent checkout to use it directly. Run `./mintpower-launch uninstall` before switching to the Debian package or moving the checkout. The **Desktop** tab accepts GTK accelerator syntax, such as `<Super><Shift>m`.
+
+The sign-in option opens the settings window at login. The optional shortcut profile also starts the clipboard monitor at login. Awake releases its sleep inhibition when its panel closes.
 
 ## Project documentation
 
@@ -23,7 +38,7 @@ By default, MintPower has no login process. The sign-in option opens the setting
 
 X11 Window Layouts use wmctrl. Screen Recorder uses FFmpeg and libx264, with optional PulseAudio-compatible PipeWire sources. File Preview uses Nemo Preview for allowlisted formats. Hardware Centre uses WirePlumber and Power Profiles Daemon where available. Mouse Finder and Screen Ruler use PyGObject Cairo.
 
-Run ./packaging/build-deb to build a Debian binary in dist/. The package provides a system desktop entry and uses no maintainer scripts. For per-user shortcuts, run mintpower install, and run mintpower uninstall before removing the package. Remove the checkout’s user integration before switching to the packaged version.
+Run `./packaging/build-deb` to build the reproducible package into `dist/`. The package ships a desktop menu entry and has no maintainer scripts.
 
 Workspace records live in a separate private JSON file beside the settings. Stored targets open after you press Launch. Settings import and export cover module switches and startup.
 
@@ -50,7 +65,7 @@ Use ./mintpower-launch shortcut-profile to enable the desktop profile. This X11 
 | Space on a selected Nemo file | Open Nemo Preview. |
 | Super+Shift+M | Open MintPower settings. |
 
-The shortcut profile pauses CopyQ by cleanly quitting its server and moving its user-level startup entry aside. Its package and database are kept. MintPower records clipboard changes in one event-driven user process. History is session-only by default and skips recognised sensitive clipboard formats. Unmarked secrets can still be captured. Pause history before copying sensitive text. Optional text-only persistence stores an unencrypted, user-only file. It can be disabled and cleared from the panel.
+The shortcut profile pauses CopyQ by cleanly quitting its server and moving its user-level startup entry aside. Its package and database are kept. MintPower records clipboard changes in one event-driven user process. Unpinned history is session-only. Use a row’s pin icon to keep an item across restarts. Pins are stored unencrypted in a user-only file. History skips recognised sensitive clipboard formats, but unmarked secrets can still be captured. Pause history before copying sensitive text.
 
 The command ./mintpower-launch restore-shortcuts restores the displaced bindings and CopyQ startup. Normal suite uninstall also restores the profile.
 
@@ -75,7 +90,7 @@ Video requires X11. Audio and transcription require a PulseAudio-compatible audi
 
 ## Feedback and startup
 
-Clipboard history closes after a paste, and reopening it reuses its existing window. Super+Period opens the single emoji picker, which stays open while you select more emoji. Super+Period from another window retargets the picker. Images are stored as bounded PNG data and are pasteable in apps that accept images. Emoji insertion is silent. OCR and clipboard actions use small, local toasts that omit the contents. Screenshots and recordings keep native desktop notifications, which Cinnamon Do Not Disturb can suppress.
+Clipboard history closes after a paste, and reopening it reuses its existing window. Super+Period opens the single emoji picker, which stays open while you select more emoji. Super+Period from another window retargets the picker. Image and GIF rows show wide thumbnails beneath their pin and remove controls. GIF previews show a still frame, and pasting sends the original GIF to apps that accept it. The emoji picker uses one category icon row and opens tone choices beside emoji that support them. Category icons jump within one list, starting with Recents. Searching 100 finds 💯. An outside click dismisses the picker. Emoji insertion is silent. OCR and clipboard actions use small, local toasts that omit the contents. Screenshots and recordings keep native desktop notifications, which Cinnamon Do Not Disturb can suppress.
 
 When the Desktop setting is enabled, the settings window starts minimized at sign-in. Opening MintPower normally restores it. On the development machine this setting is now enabled.
 

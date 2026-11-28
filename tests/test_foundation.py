@@ -81,6 +81,8 @@ class PanelTest(unittest.TestCase):
             except Exception as error:
                 failures.append(error)
             finally:
+                for remaining in app.get_windows():
+                    remaining.destroy()
                 app.quit()
             return GLib.SOURCE_REMOVE
 
@@ -104,6 +106,147 @@ class PanelTest(unittest.TestCase):
                     else:
                         minimum = 3 if module in ("share", "ollama") else 5
                         self.run_panel(module, lambda window: self.assertGreater(len(list(descendants(window))), minimum))
+
+    def test_clipboard_thumbnails_pin_icons_and_restart(self):
+        from base64 import b64decode
+        from gi.repository import GdkPixbuf
+        from mintpower.app import clipboard_hub
+
+        def check(window):
+            monitor = window.get_application().clipboard_monitor
+            fixture = GdkPixbuf.Pixbuf.new(GdkPixbuf.Colorspace.RGB, False, 8, 413, 257)
+            fixture.fill(0x17ADC7FF)
+            _, png = fixture.save_to_bufferv("png", [], [])
+            gif = b64decode("R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7")
+            for kind, data in (("image", png), ("gif", gif)):
+                monitor.store_image(kind, data, monitor.generation)
+            monitor.got_text(None, "temporary text", monitor.generation)
+            for row in [widget for widget in descendants(window) if hasattr(widget, "item")]:
+                if row.item.kind in ("image", "gif"):
+                    thumbnails = [widget for widget in descendants(row) if isinstance(widget, Gtk.Image)
+                                  and widget.get_storage_type() == Gtk.ImageType.PIXBUF]
+                    self.assertEqual(len(thumbnails), 1)
+                    self.assertEqual(thumbnails[0].get_size_request()[1], 174)
+                    if row.item.kind == "image":
+                        self.assertGreater(thumbnails[0].get_pixbuf().get_width(), 300)
+                    pin = next(widget for widget in descendants(row) if isinstance(widget, Gtk.Button)
+                               and widget.get_accessible().get_name() == "Pin item")
+                    self.assertIsInstance(pin.get_child(), Gtk.Image)
+                    pin.clicked()
+                    self.assertTrue(row.item.pinned)
+                    self.assertIsNotNone(window.get_application())
+            restarted = clipboard_hub.Monitor()
+            try:
+                self.assertEqual({item.kind for item in restarted.history.items}, {"image", "gif", "text"})
+                self.assertIn("legacy pin", [item.value for item in restarted.history.items])
+                self.assertTrue(all(item.pinned for item in restarted.history.items))
+                entry = next(item for item in restarted.history.items if item.kind == "gif")
+                self.assertTrue(restarted.set(entry))
+                selection = restarted.clipboard.wait_for_contents(clipboard_hub.Gdk.Atom.intern("image/gif", False))
+                self.assertEqual(selection.get_data(), gif)
+            finally:
+                restarted.close()
+
+        with tempfile.TemporaryDirectory() as directory, patch.dict(os.environ, {"XDG_STATE_HOME": directory}):
+            legacy = Path(directory) / "mintpower" / "clipboard-text.json"
+            legacy.parent.mkdir()
+            legacy.write_text('[{"value":"legacy pin","pinned":true},{"value":"legacy transient","pinned":false}]')
+            self.run_panel("clipboard", check)
+            self.assertFalse(legacy.exists())
+
+    def test_emoji_search_and_recent_button(self):
+        from mintpower.app import clipboard_hub
+
+        def check(window):
+            search = next(widget for widget in descendants(window) if isinstance(widget, Gtk.SearchEntry))
+            self.assertFalse(any(isinstance(widget, Gtk.ComboBox) for widget in descendants(window)))
+            search.set_text("100")
+            search.emit("search-changed")
+            emoji = next(widget for widget in descendants(window)
+                         if isinstance(widget, Gtk.Button) and widget.get_mapped() and widget.get_label() == "💯")
+            emoji.clicked()
+            recents = next(widget for widget in descendants(window) if isinstance(widget, Gtk.Button)
+                           and widget.get_accessible().get_name() == "Recent emojis")
+            recents.clicked()
+            self.assertEqual(search.get_text(), "")
+            self.assertTrue(any(isinstance(widget, Gtk.Button) and widget.get_label() == "💯"
+                                for widget in descendants(window)))
+            window.destroy()
+
+        with tempfile.TemporaryDirectory() as directory, patch.dict(os.environ, {"XDG_STATE_HOME": directory}):
+            self.run_panel("emoji", check)
+            self.assertIn("💯", clipboard_hub.EmojiUsage().emoji_usage)
+
+    def test_emoji_categories_jump_within_one_list(self):
+        from mintpower.app import GLib
+
+        def check(window):
+            widgets = list(descendants(window))
+            headings = [widget.get_text() for widget in widgets if isinstance(widget, Gtk.Label)
+                        and widget.get_style_context().has_class("emoji-section-heading")]
+            self.assertEqual(headings[:4], ["Recent", "Frequently used", "Smileys & Emotion", "People & Body"])
+            self.assertEqual(headings[-1], "Flags")
+            scroller = next(widget for widget in widgets if isinstance(widget, Gtk.ScrolledWindow))
+            adjustment = scroller.get_vadjustment()
+
+            def jump(name):
+                control = next(widget for widget in widgets if isinstance(widget, Gtk.RadioButton)
+                               and widget.get_accessible().get_name() == name)
+                control.clicked()
+                context = GLib.MainContext.default()
+                for _ in range(20):
+                    if not context.iteration(False):
+                        break
+
+            jump("People and body")
+            self.assertGreater(adjustment.get_value(), 100)
+            jump("Recent emojis")
+            self.assertEqual(adjustment.get_value(), 0)
+            self.assertTrue(any(isinstance(widget, Gtk.Button) and widget.get_label() == "🏁"
+                                for widget in descendants(scroller)))
+
+        self.run_panel("emoji", check)
+
+    def test_emoji_tone_chooser(self):
+        from mintpower.app import clipboard_hub
+
+        def check(window):
+            box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+            picker = Gtk.Window()
+            picker.add(box)
+            usage = clipboard_hub.EmojiUsage()
+            chosen = []
+            clipboard_hub.emoji_panel(usage, box, chosen.append)
+            picker.show_all()
+            people = next(widget for widget in descendants(box) if isinstance(widget, Gtk.RadioButton)
+                          and widget.get_accessible().get_name() == "People and body")
+            people.clicked()
+            self.assertFalse(any(isinstance(widget, Gtk.RadioButton)
+                                 and widget.get_accessible().get_name() == "Medium-dark"
+                                 for widget in descendants(box)))
+            wave = next(widget for widget in descendants(box)
+                        if isinstance(widget, Gtk.Button) and widget.get_label() == "👋")
+            popup = Gtk.Popover.new
+            palettes = []
+
+            def capture(widget):
+                palette = popup(widget)
+                palettes.append(palette)
+                return palette
+
+            try:
+                with patch("mintpower.clipboard_hub.Gtk.Popover.new", side_effect=capture):
+                    wave.clicked()
+                self.assertEqual(chosen, [])
+                medium_dark = next(widget for widget in descendants(palettes[0])
+                                   if isinstance(widget, Gtk.Button) and widget.get_label() == "👋🏾")
+                medium_dark.clicked()
+                self.assertEqual(chosen, ["👋🏾"])
+            finally:
+                picker.destroy()
+
+        with tempfile.TemporaryDirectory() as directory, patch.dict(os.environ, {"XDG_STATE_HOME": directory}):
+            self.run_panel("emoji", check)
 
     def test_symbol_row_copies_math_character(self):
         from gi.repository import Gdk
@@ -255,6 +398,7 @@ class PanelTest(unittest.TestCase):
             window = app.picker_window
             app.activate()
             result.append((window.get_title(), len(app.get_windows()), app.picker_window is window))
+            window.destroy()
             app.quit()
             return GLib.SOURCE_REMOVE
 

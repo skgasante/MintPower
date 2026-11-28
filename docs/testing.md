@@ -112,3 +112,12 @@ The screenshot toolbar and review now both label their text action OCR Text. The
 ## Version 0.5.2
 
 - The recorder geometry test passed in isolated X11 with Cinnamon’s Muffin window manager at 800 × 620. It checked centring in the monitor work area, opening settings below the toolbar without moving it, and keeping settings within the work area.
+
+## Version 0.5.4
+
+- The GTK clipboard test verifies media thumbnails, per-row pin icons, pinned-only restore, and the original GIF bytes on the clipboard.
+- The emoji test searches for 100, selects 💯, opens Recents, and checks that the selection survives reopening.
+- Inspected synthetic Mint-Y screenshots of the icon rows and wider clipboard media cards. The X11 paste fixture still passed with the larger rows.
+- The tone controls are now attached to each emoji that supports variants. The fixture verifies opening the chooser without immediately pasting, then selecting and inserting the exact variant.
+- The emoji category regression verifies that Recents, Frequently used and the standard categories share one scroll view. The X11 fixture verifies ordinary picks, a tone variant, and dismissal on an outside click even after focus returned to the receiving app.
+- The release package built twice with identical bytes. A Mint 22.3 APT dry run resolved dependencies and proposed no upgrades or removals. The extracted package's launcher, desktop entry, user-level installation and removal passed in an isolated X11 session.

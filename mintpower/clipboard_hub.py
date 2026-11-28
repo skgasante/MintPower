@@ -1,16 +1,18 @@
 """Event-driven clipboard history, symbols and emoji palette."""
 
+from base64 import b64decode, b64encode
 from dataclasses import dataclass
 from functools import lru_cache
 import hashlib
 import json
 import os
+import stat
 import struct
 from pathlib import Path
 
-from gi.repository import Gdk, GdkPixbuf, GLib, Gtk
+from gi.repository import Gdk, GdkPixbuf, Gio, GLib, Gtk, Pango
 
-from . import paste_x11
+from . import outside_click, paste_x11
 from .config import write_json
 from . import toast
 from .controls import icon_button
@@ -24,12 +26,13 @@ class Item:
     key: str
     size: int
     pinned: bool = False
+    thumbnail: object = None
 
     @property
     def description(self):
-        if self.kind == "image":
+        if self.kind in ("image", "gif"):
             _, width, height = self.value
-            return f"Image · {width} × {height}"
+            return f"{'GIF' if self.kind == 'gif' else 'Image'} · {width} × {height}"
         if self.kind == "files":
             return f"{len(self.value)} file references · {self.value[0]}"
         return " ".join(self.value.split())[:200]
@@ -42,22 +45,78 @@ class History:
         self.items = []
         self.maximum = 25
 
-    def add(self, kind, value, payload):
+    def add(self, kind, value, payload, pinned=False):
         if not payload or len(payload) > self.MAX_BYTES:
             return
         key = hashlib.sha256(payload).hexdigest()
         old = next((item for item in self.items if item.kind == kind and item.key == key), None)
         if old:
             self.items.remove(old)
-        self.items.insert(0, old or Item(kind, value, key, len(payload)))
+        self.items.insert(0, old or Item(kind, value, key, len(payload), pinned))
         self.trim()
 
     def trim(self):
         total = sum(item.size for item in self.items)
         while len(self.items) > self.maximum or total > self.MAX_BYTES:
-            item = next((item for item in reversed(self.items) if not item.pinned), self.items[-1])
+            item = next((item for item in reversed(self.items) if not item.pinned), None)
+            if item is None:
+                break
             self.items.remove(item)
             total -= item.size
+
+
+def valid_files(value):
+    return bool(value and len(value) <= 256 and all(
+        isinstance(uri, str) and uri.startswith("file://") and len(uri) <= 4096 for uri in value
+    ))
+
+
+def image_value(kind, payload):
+    if not payload or len(payload) > 16 * 1024 * 1024:
+        return None
+    if kind == "image" and len(payload) >= 24 and payload.startswith(b"\x89PNG\r\n\x1a\n") and payload[12:16] == b"IHDR":
+        width, height = struct.unpack_from(">II", payload, 16)
+    elif kind == "gif" and len(payload) >= 13 and payload.startswith((b"GIF87a", b"GIF89a")):
+        width, height = struct.unpack_from("<HH", payload, 6)
+    else:
+        return None
+    if 0 < width and 0 < height and width * height <= 32000000:
+        return bytes(payload), width, height
+    return None
+
+
+PREVIEW_WIDTH = 560
+PREVIEW_HEIGHT = 250
+
+
+def preview(item):
+    if item.thumbnail is not None:
+        return item.thumbnail
+    if item.kind == "files":
+        item.thumbnail = False
+        if len(item.value) == 1:
+            path = Gio.File.new_for_uri(item.value[0]).get_path()
+            if path and Path(path).suffix.lower() in (".png", ".gif", ".jpeg", ".jpg", ".webp"):
+                try:
+                    info = os.stat(path, follow_symlinks=False)
+                    if stat.S_ISREG(info.st_mode) and info.st_size <= 16 * 1024 * 1024:
+                        _, width, height = GdkPixbuf.Pixbuf.get_file_info(path)
+                        if 0 < width and 0 < height and width * height <= 32000000:
+                            item.thumbnail = GdkPixbuf.Pixbuf.new_from_file_at_scale(path, PREVIEW_WIDTH, PREVIEW_HEIGHT, True)
+                except (OSError, ValueError, GLib.Error):
+                    pass
+        return item.thumbnail
+    payload, width, height = item.value
+    factor = min(PREVIEW_WIDTH / width, PREVIEW_HEIGHT / height, 3)
+    loader = GdkPixbuf.PixbufLoader.new_with_type("gif" if item.kind == "gif" else "png")
+    loader.set_size(max(1, round(width * factor)), max(1, round(height * factor)))
+    try:
+        loader.write(payload)
+        loader.close()
+        item.thumbnail = loader.get_pixbuf() or False
+    except GLib.Error:
+        item.thumbnail = False
+    return item.thumbnail
 
 
 class Monitor:
@@ -66,20 +125,15 @@ class Monitor:
         self.paused = False
         self.generation = 0
         self.changed = None
-        self.emoji_usage = {}
         state = Path(os.environ.get("XDG_STATE_HOME", Path.home() / ".local/state"))
-        self.persistence = state / "mintpower/clipboard-text.json"
+        self.persistence = state / "mintpower/clipboard-pins.json"
+        self.legacy = self.persistence.with_name("clipboard-text.json")
         self.persist_error = False
-        self.persistent = self.persistence.is_file()
-        if self.persistent:
-            self.read_disk()
+        self.read_disk()
         self.clipboard = Gtk.Clipboard.get(Gdk.SELECTION_CLIPBOARD)
         self.file_owner = Gtk.Invisible()
         self.file_owner.realize()
-        self.uri_atom = Gdk.Atom.intern("text/uri-list", False)
         self.nemo_atom = Gdk.Atom.intern("x-special/gnome-copied-files", False)
-        Gtk.selection_add_target(self.file_owner, Gdk.SELECTION_CLIPBOARD, self.uri_atom, 0)
-        Gtk.selection_add_target(self.file_owner, Gdk.SELECTION_CLIPBOARD, self.nemo_atom, 1)
         self.file_owner.connect("selection-get", self.get_files)
         self.file_uris = ()
         self.handler = 0
@@ -87,37 +141,53 @@ class Monitor:
             self.handler = self.clipboard.connect("owner-change", self.owner_changed)
 
     def read_disk(self):
+        legacy = self.legacy.exists()
+        source = self.persistence if self.persistence.exists() else self.legacy
         try:
-            with self.persistence.open(encoding="utf-8") as handle:
-                records = json.loads(handle.read(4 * 1024 * 1024 + 1))
+            with source.open(encoding="utf-8") as handle:
+                records = json.loads(handle.read(48 * 1024 * 1024 + 1))
             if not isinstance(records, list):
                 return
+            images_total = 0
             for record in reversed(records[:50]):
-                if not isinstance(record, dict):
+                if not isinstance(record, dict) or record.get("pinned") is not True:
                     continue
                 value = record.get("value")
-                if isinstance(value, str) and 0 < len(value) <= 262144:
-                    self.history.add("text", value, value.encode("utf-8"))
-                    self.history.items[0].pinned = record.get("pinned") is True
+                kind = record.get("kind", "text")
+                if kind == "text" and isinstance(value, str) and 0 < len(value) <= 262144:
+                    self.history.add(kind, value, value.encode(), pinned=True)
+                elif kind == "files" and isinstance(value, list) and valid_files(value):
+                    self.history.add(kind, tuple(value), "\n".join(value).encode(), pinned=True)
+                elif kind in ("image", "gif") and isinstance(value, str) and len(value) <= 22369624:
+                    try:
+                        payload = b64decode(value, validate=True)
+                    except ValueError:
+                        continue
+                    info = image_value(kind, payload)
+                    if info and images_total + len(payload) <= History.MAX_BYTES:
+                        images_total += len(payload)
+                        self.history.add(kind, info, payload, pinned=True)
+            if legacy and self.save_disk():
+                self.legacy.unlink()
+        except FileNotFoundError:
+            pass
         except (OSError, ValueError):
             self.persist_error = True
 
     def save_disk(self):
-        if not self.persistent:
-            return
         records = []
-        size = 0
-        for item in sorted(self.history.items, key=lambda value: not value.pinned):
-            if item.kind == "text":
-                size += item.size
-                if size > 1024 * 1024:
-                    break
-                records.append({"value": item.value, "pinned": item.pinned})
+        for item in self.history.items:
+            if not item.pinned:
+                continue
+            value = b64encode(item.value[0]).decode("ascii") if item.kind in ("image", "gif") else item.value
+            records.append({"kind": item.kind, "value": value, "pinned": True})
         try:
             write_json(records, self.persistence)
             self.persist_error = False
+            return True
         except OSError:
             self.persist_error = True
+            return False
 
     def owner_changed(self, *_):
         self.generation += 1
@@ -134,6 +204,8 @@ class Monitor:
             return
         if "text/uri-list" in formats:
             clipboard.request_uris(self.got_files, generation)
+        elif "image/gif" in formats:
+            clipboard.request_contents(Gdk.Atom.intern("image/gif", False), self.got_gif, generation)
         elif "image/png" in formats:
             clipboard.request_contents(Gdk.Atom.intern("image/png", False), self.got_png, generation)
         elif any(name.startswith("image/") for name in formats):
@@ -146,22 +218,22 @@ class Monitor:
             self.add("text", value, value.encode("utf-8"), generation)
 
     def got_files(self, _, value, generation):
-        if value and len(value) <= 256 and all(uri.startswith("file://") and len(uri) <= 4096 for uri in value):
+        if valid_files(value):
             files = tuple(value)
             self.add("files", files, "\n".join(files).encode(), generation)
 
-    def store_png(self, payload, generation):
-        if not payload or not 24 <= len(payload) <= 16 * 1024 * 1024:
-            return
-        if not payload.startswith(b"\x89PNG\r\n\x1a\n") or payload[12:16] != b"IHDR":
-            return
-        width, height = struct.unpack_from(">II", payload, 16)
-        if 0 < width and 0 < height and width * height <= 32000000:
-            self.add("image", (payload, width, height), payload, generation)
+    def store_image(self, kind, payload, generation):
+        info = image_value(kind, payload)
+        if info:
+            self.add(kind, info, payload, generation)
 
     def got_png(self, _, selection, generation):
         if generation == self.generation and not self.paused:
-            self.store_png(selection.get_data(), generation)
+            self.store_image("image", selection.get_data(), generation)
+
+    def got_gif(self, _, selection, generation):
+        if generation == self.generation and not self.paused:
+            self.store_image("gif", selection.get_data(), generation)
 
     def got_image(self, _, image, generation):
         if generation != self.generation or self.paused or image is None:
@@ -169,24 +241,27 @@ class Monitor:
         if image.get_width() * image.get_height() <= 32000000:
             try:
                 _, payload = image.save_to_bufferv("png", [], [])
-                self.store_png(payload, generation)
+                self.store_image("image", payload, generation)
             except GLib.Error:
                 return
 
     def add(self, kind, value, payload, generation):
         if not self.paused and generation == self.generation:
             self.history.add(kind, value, payload)
-            if kind == "text":
-                self.save_disk()
             self.notify()
 
     def get_files(self, widget, selection, info, when):
-        if info == 1:
+        if info == 2:
+            selection.set(selection.get_target(), 8, self.gif_data)
+        elif info == 1:
             selection.set(self.nemo_atom, 8, ("copy\n" + "\n".join(self.file_uris)).encode())
         else:
             selection.set_uris(self.file_uris)
 
     def set(self, item):
+        if item.kind == "gif":
+            self.gif_data = item.value[0]
+            return self.own_selection((("image/gif", 2),))
         if item.kind == "image":
             loader = GdkPixbuf.PixbufLoader.new_with_type("png")
             try:
@@ -200,10 +275,16 @@ class Monitor:
             self.clipboard.set_image(image)
         elif item.kind == "files":
             self.file_uris = item.value
-            return Gtk.selection_owner_set(self.file_owner, Gdk.SELECTION_CLIPBOARD, Gdk.CURRENT_TIME)
+            return self.own_selection((("text/uri-list", 0), ("x-special/gnome-copied-files", 1)))
         else:
             self.clipboard.set_text(item.value, -1)
         return True
+
+    def own_selection(self, targets):
+        Gtk.selection_clear_targets(self.file_owner, Gdk.SELECTION_CLIPBOARD)
+        for name, info in targets:
+            Gtk.selection_add_target(self.file_owner, Gdk.SELECTION_CLIPBOARD, Gdk.Atom.intern(name, False), info)
+        return Gtk.selection_owner_set(self.file_owner, Gdk.SELECTION_CLIPBOARD, Gdk.CURRENT_TIME)
 
     def notify(self):
         if self.changed:
@@ -230,65 +311,184 @@ def emoji_catalog():
     return result
 
 
-def emoji_panel(monitor, box, on_choose):
-    search = Gtk.SearchEntry(placeholder_text="Search emojis")
-    categories = Gtk.ComboBoxText()
-    for category in ("All", "Recent", "Frequently used", *dict.fromkeys(row[2] for row in emoji_catalog())):
-        categories.append_text(category)
-    categories.set_active(0)
-    tones = Gtk.ComboBoxText()
-    for label in ("Default", "Light", "Medium-light", "Medium", "Medium-dark", "Dark", "All skin tones"):
-        tones.append_text(label)
-    tones.set_active(0)
-    controls = Gtk.Box(spacing=8)
-    controls.add(categories)
-    controls.add(tones)
-    grid = Gtk.FlowBox(selection_mode=Gtk.SelectionMode.NONE, max_children_per_line=9,
-                       min_children_per_line=4, column_spacing=4, row_spacing=4)
-    grid.set_valign(Gtk.Align.START)
-    scroll = Gtk.ScrolledWindow(min_content_height=260, hscrollbar_policy=Gtk.PolicyType.NEVER)
-    scroll.add(grid)
+def emoji_matches(glyph, name, query):
+    aliases = {"💯": "100 100% one hundred red perfect score"}
+    keywords = f"{glyph} {name} {aliases.get(glyph, '')}".casefold()
+    return all(word in keywords for word in query)
 
-    def choose(_, glyph):
+
+@lru_cache(maxsize=1)
+def emoji_tone_groups():
+    groups = {}
+    by_glyph = {}
+    for glyph, name, category, skin in emoji_catalog():
+        key = category, name.rsplit(": ", 1)[0] if skin else name
+        groups.setdefault(key, []).append((glyph, name))
+        by_glyph[glyph] = key
+    return {glyph: groups[key] for glyph, key in by_glyph.items()}
+
+
+def emoji_panel(monitor, box, on_choose, on_palette=None):
+    search = Gtk.SearchEntry(placeholder_text="Search emojis")
+    category_row = Gtk.Box(spacing=3)
+    categories = {}
+
+    def choice(row, group, value, label, *, glyph=None, icon=None):
+        control = Gtk.RadioButton.new_from_widget(next(iter(group.values()), None))
+        control.set_mode(False)
+        control.get_style_context().add_class("emoji-filter")
+        control.add(Gtk.Image.new_from_icon_name(icon, Gtk.IconSize.BUTTON) if icon else Gtk.Label(label=glyph))
+        control.set_tooltip_text(label)
+        control.get_accessible().set_name(label)
+        row.add(control)
+        group[value] = control
+        return control
+
+    for key, label, glyph, icon in (
+        ("All", "All emojis", None, "view-grid-symbolic"),
+        ("Recent", "Recent emojis", None, "document-open-recent-symbolic"),
+        ("Frequently used", "Frequently used", None, "starred-symbolic"),
+        ("Smileys & Emotion", "Smileys and emotion", "😀", None),
+        ("People & Body", "People and body", "👥", None),
+        ("Animals & Nature", "Animals and nature", "🐱", None),
+        ("Food & Drink", "Food and drink", "🍕", None),
+        ("Travel & Places", "Travel and places", "✈️", None),
+        ("Activities", "Activities", "⚽", None),
+        ("Objects", "Objects", "💡", None),
+        ("Symbols", "Symbols", "💯", None),
+        ("Flags", "Flags", "🏁", None),
+    ):
+        choice(category_row, categories, key, label, glyph=glyph, icon=icon)
+
+    def new_grid():
+        grid = Gtk.FlowBox(selection_mode=Gtk.SelectionMode.NONE, max_children_per_line=9,
+                           min_children_per_line=4, column_spacing=4, row_spacing=4)
+        grid.set_valign(Gtk.Align.START)
+        return grid
+
+    content = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
+    scroll = Gtk.ScrolledWindow(min_content_height=260, hscrollbar_policy=Gtk.PolicyType.NEVER)
+    scroll.add(content)
+    adjustment = scroll.get_vadjustment()
+    sections = {}
+    base_entries = [entry for entry in emoji_catalog() if not entry[3]]
+    by_glyph = {entry[0]: entry for entry in emoji_catalog()}
+
+    def choose(glyph):
         count = monitor.emoji_usage.pop(glyph, 0)
         monitor.emoji_usage[glyph] = count + 1
         on_choose(glyph)
+        refresh_usage()
 
-    def rebuild(*_):
+    def tile_for(glyph, name, callback):
+        tile = Gtk.Button(label=glyph)
+        tile.get_style_context().add_class("emoji-tile")
+        tile.set_tooltip_text(name)
+        tile.get_accessible().set_name(name)
+        tile.connect("clicked", callback)
+        return tile
+
+    def pick(tile, glyph):
+        choices = emoji_tone_groups()[glyph]
+        if len(choices) == 1:
+            choose(glyph)
+            return
+        palette = Gtk.Popover.new(tile)
+        palette.set_position(Gtk.PositionType.BOTTOM)
+        variants = Gtk.Grid(column_spacing=4, row_spacing=4, margin=6)
+        palette.add(variants)
+        palette.connect("closed", lambda popover: popover.destroy())
+        if on_palette:
+            on_palette(palette)
+
+        def insert(_, variant):
+            palette.destroy()
+            choose(variant)
+
+        for index, (variant, label) in enumerate(choices):
+            option = tile_for(variant, label, lambda button, value=variant: insert(button, value))
+            variants.attach(option, index % 6, index // 6, 1, 1)
+        variants.show_all()
+        palette.popup()
+        variants.get_child_at(0, 0).grab_focus()
+
+    def fill(grid, entries):
         for child in grid.get_children():
-            grid.remove(child)
-        group = categories.get_active_text()
-        tone = tones.get_active()
-        query = search.get_text().casefold().split()
-        entries = emoji_catalog()
-        if group in ("Recent", "Frequently used"):
-            usage = monitor.emoji_usage
-            ordering = list(reversed(usage)) if group == "Recent" else sorted(usage, key=usage.get, reverse=True)
-            by_glyph = {item[0]: item for item in entries}
-            entries = [by_glyph[glyph] for glyph in ordering]
-        count = 0
-        for glyph, name, category, skin in entries:
-            if (group not in ("All", "Recent", "Frequently used", category)
-                    or (group not in ("Recent", "Frequently used") and tone not in (6, skin) and skin)
-                    or not all(word in f"{glyph} {name}".casefold() for word in query)):
-                continue
-            tile = Gtk.Button(label=glyph)
-            tile.get_style_context().add_class("emoji-tile")
-            tile.set_tooltip_text(name)
-            tile.get_accessible().set_name(name)
-            tile.connect("clicked", choose, glyph)
+            child.destroy()
+        for glyph, name, _, _ in entries:
+            tile = tile_for(glyph, name, lambda widget, value=glyph: pick(widget, value))
+            if len(emoji_tone_groups()[glyph]) > 1:
+                tile.set_tooltip_text(f"{name.split(': ', 1)[0]} · Choose skin tone")
             grid.add(tile)
-            count += 1
-            if count == 180:
-                break
-        grid.show_all()
+            tile.get_parent().show_all()
 
-    search.connect("search-changed", rebuild)
-    categories.connect("changed", rebuild)
-    tones.connect("changed", rebuild)
-    for widget in (search, controls, scroll):
-        box.add(widget)
-    rebuild()
+    def refresh_usage():
+        usage = monitor.emoji_usage
+        newest = list(reversed(usage))
+        for key, ordering in (("Recent", newest),
+                              ("Frequently used", sorted(newest, key=usage.get, reverse=True))):
+            _, grid, empty = sections[key]
+            fill(grid, [by_glyph[glyph] for glyph in ordering])
+            grid.set_visible(bool(ordering))
+            empty.set_visible(not ordering)
+
+    for key in categories:
+        if key == "All":
+            continue
+        section = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
+        heading = Gtk.Label(label=key, xalign=0)
+        heading.get_style_context().add_class("emoji-section-heading")
+        section.add(heading)
+        grid = new_grid()
+        section.add(grid)
+        empty = Gtk.Label(label="Your used emoji will appear here.", xalign=0, no_show_all=True)
+        if key in ("Recent", "Frequently used"):
+            grid.set_no_show_all(True)
+            section.add(empty)
+        else:
+            fill(grid, [entry for entry in base_entries if entry[2] == key])
+        content.add(section)
+        sections[key] = section, grid, empty
+    refresh_usage()
+
+    results = new_grid()
+    results.set_no_show_all(True)
+    content.add(results)
+
+    def search_changed(*_):
+        query = search.get_text().casefold().split()
+        for section, _, _ in sections.values():
+            section.set_visible(not query)
+        results.set_visible(bool(query))
+        if query:
+            matches = [entry for entry in base_entries if emoji_matches(entry[0], entry[1], query)]
+            fill(results, matches)
+        adjustment.set_value(0)
+
+    def jump(button, key):
+        if not button.get_active():
+            return
+        if search.get_text():
+            search.set_text("")
+            search_changed()
+
+        def position():
+            if key == "All":
+                adjustment.set_value(0)
+            else:
+                point = sections[key][0].translate_coordinates(content, 0, 0)
+                if point is not None:
+                    adjustment.set_value(point[1])
+            return GLib.SOURCE_REMOVE
+
+        GLib.idle_add(position)
+
+    search.connect("changed", search_changed)
+    for key, button in categories.items():
+        button.connect("clicked", lambda control, value=key: jump(control, value))
+    for widget in (search, category_row):
+        box.pack_start(widget, False, False, 0)
+    box.pack_start(scroll, True, True, 0)
     return search
 
 
@@ -298,6 +498,7 @@ def panel(app, window, box, monitor):
     history = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8, margin=10)
     search = Gtk.SearchEntry(placeholder_text="Search clipboard history")
     rows = Gtk.ListBox(activate_on_single_click=True)
+    rows.get_style_context().add_class("clipboard-history-list")
     scroll = Gtk.ScrolledWindow(hscrollbar_policy=Gtk.PolicyType.NEVER, min_content_height=220)
     scroll.add(rows)
     history.pack_start(search, False, False, 0)
@@ -306,8 +507,6 @@ def panel(app, window, box, monitor):
     status = text("Click or press Enter to paste. Use Copy only to keep the picker open.")
     privacy = Gtk.CheckButton(label="Pause history", active=monitor.paused)
     privacy.set_tooltip_text("Apps that do not mark sensitive content may still be recorded.")
-    persistence = Gtk.CheckButton(label="Keep text history after sign-out", active=monitor.persistent)
-    persistence.set_tooltip_text("Saves unencrypted text in a user-only file. Images and file references stay in memory.")
     limit = Gtk.ComboBoxText()
     for value in (10, 25, 50):
         limit.append(str(value), f"{value} items")
@@ -322,26 +521,51 @@ def panel(app, window, box, monitor):
                 continue
             row = Gtk.ListBoxRow()
             row.item = item
-            label = text(("Pinned · " if item.pinned else "") + item.description)
-            label.set_margin_top(7)
-            label.set_margin_bottom(7)
-            label.set_margin_start(8)
-            line = Gtk.Box(spacing=8, margin_start=8)
-            icon_name = {"image": "image-x-generic-symbolic", "files": "folder-symbolic",
-                         "text": "text-x-generic-symbolic"}[item.kind]
-            line.add(Gtk.Image.new_from_icon_name(icon_name, Gtk.IconSize.MENU))
+            label = text(item.description)
+            label.set_ellipsize(Pango.EllipsizeMode.END)
+            label.set_lines(2)
+            line = Gtk.Box(spacing=10, margin=8)
+            line.get_style_context().add_class("clipboard-item")
+            image = preview(item) if item.kind in ("image", "gif", "files") else None
+            if not image:
+                icon_name = {"image": "image-x-generic-symbolic", "gif": "image-x-generic-symbolic",
+                             "files": "folder-symbolic", "text": "text-x-generic-symbolic"}[item.kind]
+                line.add(Gtk.Image.new_from_icon_name(icon_name, Gtk.IconSize.MENU))
             line.pack_start(label, True, True, 0)
-            row.add(line)
+            pin_button = icon_button("Unpin item" if item.pinned else "Pin item",
+                                     "xapp-unpin-symbolic" if item.pinned else "xapp-pin-symbolic",
+                                     lambda button, entry=item: pin(button, entry))
+            if item.pinned:
+                pin_button.get_style_context().add_class("clipboard-pinned")
+            remove_button = icon_button("Remove item", "edit-delete-symbolic",
+                                        lambda button, entry=item: delete(button, entry))
+            for control in (pin_button, remove_button):
+                control.set_valign(Gtk.Align.CENTER)
+                line.pack_start(control, False, False, 0)
+            if image:
+                card = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8, margin=8)
+                picture = Gtk.Image.new_from_pixbuf(image)
+                picture.set_size_request(-1, 174)
+                frame = Gtk.Frame()
+                frame.get_style_context().add_class("clipboard-preview")
+                frame.add(picture)
+                line.set_margin_top(0)
+                line.set_margin_bottom(0)
+                card.pack_start(line, False, False, 0)
+                card.pack_start(frame, False, False, 0)
+                row.add(card)
+            else:
+                row.add(line)
             rows.add(row)
         rows.show_all()
         if rows.get_row_at_index(0):
             rows.select_row(rows.get_row_at_index(0))
-        extra = " · saved text across sessions" if monitor.persistent else " · this session only"
-        status.set_text("Could not read or write saved history." if monitor.persist_error else
-                        f"{len(monitor.history.items)} items{extra}")
+        pinned = sum(item.pinned for item in monitor.history.items)
+        status.set_text("Could not read or save pinned items." if monitor.persist_error else
+                        f"{len(monitor.history.items)} items · {pinned} pinned")
 
     def put(item, insert=True, feedback=True):
-        kind = {"image": "Image", "text": "Text", "files": "Files"}[item.kind]
+        kind = {"image": "Image", "gif": "GIF", "text": "Text", "files": "Files"}[item.kind]
         anchor = toast.widget_anchor(rows.get_selected_row() or status)
 
         def action(sent):
@@ -389,21 +613,24 @@ def panel(app, window, box, monitor):
         if row:
             put(row.item, insert)
 
-    def pin(_):
-        row = rows.get_selected_row()
-        if row:
-            row.item.pinned = not row.item.pinned
-            monitor.save_disk()
-            redraw()
-            toast.show("Pinned" if row.item.pinned else "Unpinned", app=app)
+    def pin(widget, item):
+        anchor = toast.widget_anchor(widget)
+        item.pinned = not item.pinned
+        if not monitor.save_disk():
+            item.pinned = not item.pinned
+        else:
+            toast.show("Pinned" if item.pinned else "Unpinned", anchor, app)
+        redraw()
 
-    def delete(_):
-        row = rows.get_selected_row()
-        if row:
-            monitor.history.items.remove(row.item)
-            monitor.save_disk()
-            redraw()
-            toast.show("Item removed", app=app)
+    def delete(widget, item):
+        anchor = toast.widget_anchor(widget)
+        index = monitor.history.items.index(item)
+        monitor.history.items.pop(index)
+        if item.pinned and not monitor.save_disk():
+            monitor.history.items.insert(index, item)
+        else:
+            toast.show("Item removed", anchor, app)
+        redraw()
 
     def set_pause(widget):
         monitor.paused = widget.get_active()
@@ -417,43 +644,27 @@ def panel(app, window, box, monitor):
         monitor.save_disk()
         redraw()
 
-    def set_persistent(widget):
-        wanted = widget.get_active()
-        try:
-            if not wanted:
-                monitor.persistence.unlink(missing_ok=True)
-            monitor.persistent = wanted
-            monitor.persist_error = False
-            monitor.save_disk()
-            redraw()
-        except OSError as error:
-            widget.set_active(monitor.persistent)
-            status.set_text(str(error))
-
     def clear(_):
-        monitor.history.items.clear()
-        monitor.save_disk()
+        monitor.history.items[:] = [item for item in monitor.history.items if item.pinned]
         redraw()
-        toast.show("History cleared", app=app)
+        toast.show("Unpinned history cleared", app=app)
 
     rows.connect("row-activated", lambda _, row: choose(row))
     search.connect("activate", lambda _: choose(rows.get_selected_row()))
     search.connect("search-changed", redraw)
     privacy.connect("toggled", set_pause)
-    persistence.connect("toggled", set_persistent)
     limit.connect("changed", set_limit)
     monitor.changed = redraw
     window.connect("destroy", lambda *_: setattr(monitor, "changed", None))
     for action in (icon_button("Paste", "edit-paste-symbolic", lambda _: choose(rows.get_selected_row())),
                    icon_button("Copy only", "edit-copy-symbolic", lambda _: choose(rows.get_selected_row(), False)),
-                   icon_button("Pin or unpin", "view-pin-symbolic", pin), icon_button("Delete item", "edit-delete-symbolic", delete),
-                   icon_button("Clear history", "edit-clear-all-symbolic", clear)):
+                   icon_button("Clear unpinned history", "edit-clear-all-symbolic", clear)):
         footer.add(action)
-    for widget in (footer, privacy, persistence, limit, status):
+    footer.pack_end(limit, False, False, 0)
+    footer.pack_end(privacy, False, False, 0)
+    for widget in (footer, status):
         history.pack_start(widget, False, False, 0)
     tabs.append_page(history, Gtk.Label(label="History"))
-
-    history.add(text("Emoji picker: Super+Period"))
 
     symbol = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8, margin=10)
     symbols(app, window, symbol, on_choose=lambda glyph: put(Item("text", glyph, "", 0)))
@@ -533,7 +744,39 @@ def persistent_emoji_panel(app, window, box):
         else:
             finished(False)
 
-    search = emoji_panel(usage, box, choose)
+    active_palette = None
+
+    def set_palette(palette):
+        nonlocal active_palette
+        active_palette = palette
+
+        def clear(*_):
+            nonlocal active_palette
+            if active_palette is palette:
+                active_palette = None
+
+        palette.connect("destroy", clear)
+
+    def contains(widget, x, y):
+        surface = widget.get_window()
+        if not surface or not widget.get_mapped():
+            return False
+        _, left, top = surface.get_origin()
+        return left <= x < left + surface.get_width() and top <= y < top + surface.get_height()
+
+    def outside(x, y):
+        if window.get_mapped():
+            if not contains(window, x, y) and not (active_palette and contains(active_palette, x, y)):
+                window.close()
+        return GLib.SOURCE_REMOVE
+
+    def watch_clicks(*_):
+        if os.environ.get("XDG_SESSION_TYPE") == "x11" and outside_click.watch(window, outside):
+            return
+        window.connect("focus-out-event", lambda *_: window.close())
+
+    window.connect("realize", watch_clicks)
+    search = emoji_panel(usage, box, choose, set_palette)
     window.connect("destroy", flush_usage)
     box.add(status)
     return search

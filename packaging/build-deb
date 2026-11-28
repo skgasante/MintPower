@@ -6,7 +6,8 @@ output=${1:-"dist/mintpower_${version}_all.deb"}
 stage=$(mktemp -d)
 trap 'rm -rf -- "$stage"' EXIT
 mkdir -p "$(dirname "$output")" "$stage/DEBIAN" "$stage/usr/bin" \
-    "$stage/usr/lib/mintpower/mintpower" "$stage/usr/share/applications" "$stage/usr/share/doc/mintpower"
+    "$stage/etc/xdg/autostart" "$stage/usr/lib/mintpower/mintpower" "$stage/usr/share/applications" "$stage/usr/share/doc/mintpower"
+touch "$stage/usr/lib/mintpower/.packaged"
 install -m 0755 mintpower-launch "$stage/usr/lib/mintpower/mintpower-launch"
 install -m 0644 mintpower/*.py mintpower/style.css "$stage/usr/lib/mintpower/mintpower/"
 mkdir -p "$stage/usr/lib/mintpower/mintpower/data"
@@ -37,6 +38,15 @@ Icon=preferences-system
 Terminal=false
 Categories=Utility;
 DESKTOP
+cat >"$stage/etc/xdg/autostart/org.mintpower.Session.desktop" <<'AUTOSTART'
+[Desktop Entry]
+Type=Application
+Name=MintPower Shortcuts
+Exec=/usr/bin/mintpower setup-session
+OnlyShowIn=X-Cinnamon;Cinnamon;
+NoDisplay=true
+Terminal=false
+AUTOSTART
 export SOURCE_DATE_EPOCH=${SOURCE_DATE_EPOCH:-1795651200}
 find "$stage" -exec touch -h -d "@$SOURCE_DATE_EPOCH" {} +
 dpkg-deb --root-owner-group --build "$stage" "$output"

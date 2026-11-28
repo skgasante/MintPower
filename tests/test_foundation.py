@@ -67,6 +67,41 @@ class DesktopTest(unittest.TestCase):
             integration.set_shortcut("", "windows")
 
 
+    def test_automatic_shortcuts_preserve_conflicts_and_restore(self):
+        with tempfile.TemporaryDirectory() as directory, patch.dict(os.environ, {
+            "XDG_CURRENT_DESKTOP": "X-Cinnamon", "XDG_SESSION_TYPE": "x11", "XDG_CONFIG_HOME": directory,
+        }), patch.object(integration.os, "geteuid", return_value=1000), \
+                patch.object(integration, "clipboard_running", return_value=False), \
+                patch.object(integration, "start_clipboard") as start:
+            integration.set_shortcut("<Super>v", "symbols")
+            native_menu = integration.Gio.Settings.new(integration.WM).get_strv(integration.WINDOW_MENU)
+            try:
+                integration.setup_session()
+                self.assertFalse(integration.current("clipboard"))
+                self.assertEqual(integration.current("symbols"), integration.canonical("<Super>v"))
+                self.assertEqual(integration.current("emoji"), integration.canonical("<Super>period"))
+                self.assertEqual(integration.current("screen"), integration.canonical("<Super><Shift>s"))
+                self.assertEqual(integration.current("command"), integration.canonical("<Super>Return"))
+                self.assertEqual(integration.Gio.Settings.new(integration.WM).get_strv(integration.WINDOW_MENU),
+                                 native_menu)
+                start.assert_not_called()
+                integration.set_shortcut("<Super><Shift>period", "emoji")
+                integration.restore_session_shortcuts()
+                self.assertEqual(integration.current("emoji"), integration.canonical("<Super><Shift>period"))
+                self.assertFalse(integration.current("screen"))
+                integration.set_shortcut("", "symbols")
+                integration.setup_session()
+                self.assertFalse(integration.current("clipboard"))
+                integration.setup_session(restore_defaults=True)
+                self.assertEqual(integration.current("clipboard"), integration.canonical("<Super>v"))
+                start.assert_called_once()
+            finally:
+                integration.restore_session_shortcuts()
+                for module in ("symbols", "emoji"):
+                    if integration.current(module):
+                        integration.set_shortcut("", module)
+
+
 class PanelTest(unittest.TestCase):
     def run_panel(self, module, inspect):
         from gi.repository import GLib

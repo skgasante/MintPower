@@ -438,13 +438,25 @@ def close_on_escape(window, event, module):
 
 def main():
     parser = argparse.ArgumentParser(prog="mintpower")
-    parser.add_argument("command", nargs="?", choices=(*MODULES, "emoji", "startup", "clipboard-monitor", "screen-settings", "install", "uninstall", "shortcut-profile", "restore-shortcuts", "check-shortcut"))
+    parser.add_argument("command", nargs="?", choices=(*MODULES, "emoji", "startup", "setup-session", "clipboard-monitor", "screen-settings", "install", "uninstall", "shortcut-profile", "restore-shortcuts", "check-shortcut"))
     parser.add_argument("shortcut", nargs="?")
     parser.add_argument("--version", action="version", version=VERSION)
     options = parser.parse_args()
     try:
+        packaged = Path(__file__).resolve().parents[1].joinpath(".packaged").is_file()
+        if options.command == "setup-session":
+            integration.setup_session()
+            return 0
+        if packaged and options.command is None:
+            try:
+                integration.setup_session()
+            except (OSError, ValueError, GLib.Error) as error:
+                print(f"MintPower shortcut setup: {error}", file=sys.stderr)
         if options.command == "install":
-            integration.install()
+            if packaged:
+                integration.setup_session(restore_defaults=True)
+            else:
+                integration.install()
             return 0
         if options.command == "uninstall":
             for key in (*MODULES, "emoji"):
@@ -455,8 +467,9 @@ def main():
             integration.enable_shortcut_profile()
             return 0
         if options.command == "restore-shortcuts":
-            quit_module("clipboard")
+            integration.stop_clipboard()
             integration.restore_shortcut_profile()
+            integration.restore_session_shortcuts()
             return 0
         if options.command == "check-shortcut":
             conflicts = list(integration.conflicts(options.shortcut or DEFAULT_SHORTCUT))

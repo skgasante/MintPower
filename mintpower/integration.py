@@ -1,11 +1,13 @@
 """Own one Cinnamon custom shortcut and two user desktop entries."""
 
+import fcntl
 import json
 import os
 from pathlib import Path
 import shlex
 import shutil
 import subprocess
+import sys
 import time
 
 from gi.repository import Gio, GLib, Gtk
@@ -159,6 +161,7 @@ def install():
 def uninstall():
     if shortcut_profile_active():
         restore_shortcut_profile()
+    restore_session_shortcuts()
     set_shortcut("")
     for module in (*MODULES, "emoji"):
         if current(module):
@@ -183,6 +186,72 @@ def profile_backup():
 
 def shortcut_profile_active():
     return profile_backup().is_file()
+
+
+def session_setup_path():
+    return config_path().with_name("session-shortcuts.json")
+
+
+def setup_session(restore_defaults=False):
+    """Register packaged defaults once, from the user's Cinnamon session."""
+    desktop = os.environ.get("XDG_CURRENT_DESKTOP", "").casefold().split(":")
+    if (os.geteuid() == 0 or os.environ.get("XDG_SESSION_TYPE") != "x11"
+            or not {"cinnamon", "x-cinnamon"}.intersection(desktop) or shortcut_profile_active()):
+        return
+
+    state_path = session_setup_path()
+    state_path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    with state_path.with_suffix(".lock").open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        settings = load()
+        state = json.loads(state_path.read_text(encoding="utf-8")) if state_path.exists() else None
+        if state is None or (restore_defaults and state.get("disabled")):
+            registered = {}
+            defaults = [
+                (None, DEFAULT_SHORTCUT), ("windows", "<Super>z"), ("voice", "<Super>h"),
+                *((module, binding) for module, binding in PROFILE.items() if module != "command"),
+                ("command", "<Super>Return"),
+            ]
+            for module, binding in defaults:
+                enabled = module is None or settings["enabled"].get("clipboard" if module == "emoji" else module)
+                if not enabled or current(module) or list(conflicts(binding, module)):
+                    continue
+                if module == "screen" and sound_path().is_file():
+                    try:
+                        sound = json.loads(sound_path().read_text(encoding="utf-8"))
+                        if same(sound.get("keyOpen", {}).get("value", ""), canonical(binding)):
+                            continue
+                    except (OSError, ValueError, AttributeError, TypeError):
+                        continue
+                try:
+                    set_shortcut(binding, module)
+                    registered[module or "settings"] = canonical(binding)
+                except (ValueError, GLib.Error) as error:
+                    print(f"MintPower: {error}", file=sys.stderr)
+            state = {"registered": registered}
+            try:
+                write_json(state, state_path)
+            except OSError:
+                for name in registered:
+                    set_shortcut("", None if name == "settings" else name)
+                raise
+        if not state.get("disabled") and settings["enabled"]["clipboard"] and current("clipboard"):
+            if not clipboard_running():
+                start_clipboard()
+
+
+def restore_session_shortcuts():
+    path = session_setup_path()
+    if not path.exists():
+        return
+    with path.with_suffix(".lock").open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        state = json.loads(path.read_text(encoding="utf-8"))
+        for name, binding in state.get("registered", {}).items():
+            module = None if name == "settings" else name
+            if current(module) == binding:
+                set_shortcut("", module)
+        write_json({"disabled": True}, path)
 
 
 def monitor_entry():
@@ -212,14 +281,17 @@ def start_clipboard():
     spawn([str(Path(__file__).resolve().parents[1] / "mintpower-launch"), "clipboard-monitor"])
 
 
-def monitor_ready():
+def clipboard_running():
     connection = Gio.bus_get_sync(Gio.BusType.SESSION, None)
     name = "org.freedesktop.DBus"
+    return connection.call_sync(name, "/org/freedesktop/DBus", name, "NameHasOwner",
+                                GLib.Variant("(s)", ("org.mintpower.Tool.clipboard",)),
+                                GLib.VariantType.new("(b)"), Gio.DBusCallFlags.NONE, 500, None).unpack()[0]
+
+
+def monitor_ready():
     for _ in range(20):
-        ready, = connection.call_sync(name, "/org/freedesktop/DBus", name, "NameHasOwner",
-                                       GLib.Variant("(s)", ("org.mintpower.Tool.clipboard",)),
-                                       GLib.VariantType.new("(b)"), Gio.DBusCallFlags.NONE, 500, None).unpack()
-        if ready:
+        if clipboard_running():
             return True
         time.sleep(.1)
     return False

@@ -1,6 +1,6 @@
 # MintPower
 
-A native GTK 3 desktop utility suite for Linux Mint Cinnamon. Version 0.5.4 includes a compact recorder with video, audio and offline transcript modes.
+A native GTK 3 desktop utility suite for Linux Mint Cinnamon. Version 0.5.5 includes a compact recorder with video, audio and offline transcript modes.
 
 ## Install and use
 
@@ -12,14 +12,14 @@ Follow the [one-time repository setup](docs/install-apt.md), then install with `
 
 Use Linux Mint 22.3 Cinnamon with an X11 session for the full shortcut, clipboard and capture integration.
 
-1. Download `mintpower_0.5.4_all.deb` from [GitHub Releases](https://github.com/skgasante/MintPower/releases).
+1. Download `mintpower_0.5.5_all.deb` from [GitHub Releases](https://github.com/skgasante/MintPower/releases).
 2. Open a terminal in the download folder and run:
 
    ```sh
-   sudo apt install ./mintpower_0.5.4_all.deb
+   sudo apt install ./mintpower_0.5.5_all.deb
    ```
 
-3. Open **MintPower** from the Cinnamon menu. To register the standard per-user shortcuts, run `mintpower install` as your regular user. For Super+V, Super+Period and Super+Shift+S, opt in with `mintpower shortcut-profile`. See [Keyboard profile](#keyboard-profile) for the shortcuts this changes and how to restore them.
+3. Open **MintPower** from the Cinnamon menu. The package registers free shortcuts on the first launch or next Cinnamon X11 sign-in, whichever comes first. This includes Super+V, Super+Period, and Super+Shift+S. No separate shortcut command is required.
 
 APT can install the required and recommended packages from the distribution’s configured repositories. For local transcription and voice typing, also install `python3-pocketsphinx` and `pocketsphinx-en-us`. For optional file previews and sharing, install `nemo-preview` and `kdeconnect` respectively.
 
@@ -29,7 +29,7 @@ To update MintPower itself, download the newer release and install its `.deb` wi
 
 Run `./mintpower-launch install` from a permanent checkout to use it directly. Run `./mintpower-launch uninstall` before switching to the Debian package or moving the checkout. The **Desktop** tab accepts GTK accelerator syntax, such as `<Super><Shift>m`.
 
-The sign-in option opens the settings window at login. The optional shortcut profile also starts the clipboard monitor at login. Awake releases its sleep inhibition when its panel closes.
+The sign-in option opens the settings window at login. The clipboard monitor starts automatically when the packaged setup has a MintPower clipboard binding. Awake releases its sleep inhibition when its panel closes.
 
 ## Project documentation
 
@@ -54,24 +54,22 @@ Screen Studio can copy captures without retaining them in MintPower. If you save
 
 ## Keyboard profile
 
-Use ./mintpower-launch shortcut-profile to enable the desktop profile. This X11 profile is active on the development ZBook.
+On Cinnamon X11, the packaged defaults register free shortcuts and leave existing bindings in place. Use the **Desktop** tab to choose another binding for a shortcut that was already taken.
 
 | Shortcut | Action |
 |---|---|
 | Super+Shift+S | Open the fullscreen visual snipping toolbar. |
 | Super+V | Open MintPower clipboard history. Click a row or press Enter to paste into the previous X11 window. |
 | Super+Period | Open the Emoji tab directly. Clicking an emoji pastes it into the original X11 window and leaves the picker open for another selection. |
-| Alt+Space | Open Command Centre. |
-| Alt+Shift+Space | Open Cinnamon’s window menu. |
-| Super+Shift+A | Open the Cinnamon Sound applet menu on the development ZBook. |
+| Super+Enter | Open Command Centre with the packaged defaults. |
 | Super+Z | Open Window Layouts. |
 | Super+H | Open Voice Typing without starting the microphone. |
 | Space on a selected Nemo file | Open Nemo Preview. |
 | Super+Shift+M | Open MintPower settings. |
 
-The shortcut profile pauses CopyQ by cleanly quitting its server and moving its user-level startup entry aside. Its package and database are kept. MintPower records clipboard changes in one event-driven user process. Unpinned history is session-only. Use a row’s pin icon to keep an item across restarts. Pins are stored unencrypted in a user-only file. History skips recognised sensitive clipboard formats, but unmarked secrets can still be captured. Pause history before copying sensitive text.
+The optional `mintpower shortcut-profile` command enables the replacement profile. It can replace known Flameshot and CopyQ bindings, pause CopyQ and move Cinnamon’s window menu to Alt+Shift+Space to use Alt+Space for Command Centre. MintPower records clipboard changes in one event-driven user process. Unpinned history is session-only. Use a row’s pin icon to keep an item across restarts. Pins are stored unencrypted in a user-only file. History skips recognised sensitive clipboard formats, but unmarked secrets can still be captured. Pause history before copying sensitive text.
 
-The command ./mintpower-launch restore-shortcuts restores the displaced bindings and CopyQ startup. Normal suite uninstall also restores the profile.
+Run `mintpower restore-shortcuts` to remove automatically added bindings that are still unchanged, turn off automatic registration, and restore settings displaced by the optional replacement profile. Run `mintpower install` to re-enable the packaged defaults.
 
 A normal snip copies the image and saves a private PNG in your Pictures folder under MintPower, without opening an editor. Select OCR Text before dragging to copy recognised English text directly. Enable Studio in the snip toolbar to open the captured image in the full editor. Studio provides selectable OCR results and Edit Tools for annotations, crop, resize, erasing, blur and pixelation. Crop and resize apply existing marks and reset the annotation undo stack. Window capture uses visible desktop pixels in the selected bounds. Wayland and multi-monitor scaling still require separate validation.
 

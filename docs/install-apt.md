@@ -54,7 +54,7 @@ sudo apt update
 sudo apt install mintpower
 ```
 
-Open **MintPower** from the Cinnamon menu. For per-user shortcuts, follow the [keyboard profile guide](../README.md#keyboard-profile). Future releases are available through APT when they are published to this archive.
+Open **MintPower** from the Cinnamon menu. From version 0.5.5, available shortcuts are registered automatically on the first launch or next Cinnamon X11 sign-in. See the [keyboard profile guide](../README.md#keyboard-profile) for default bindings and undo instructions. Future releases are available through APT when they are published to this archive.
 
 ## Remove the package and repository
 

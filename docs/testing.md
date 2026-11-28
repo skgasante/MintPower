@@ -121,3 +121,8 @@ The screenshot toolbar and review now both label their text action OCR Text. The
 - The tone controls are now attached to each emoji that supports variants. The fixture verifies opening the chooser without immediately pasting, then selecting and inserting the exact variant.
 - The emoji category regression verifies that Recents, Frequently used and the standard categories share one scroll view. The X11 fixture verifies ordinary picks, a tone variant, and dismissal on an outside click even after focus returned to the receiving app.
 - The release package built twice with identical bytes. A Mint 22.3 APT dry run resolved dependencies and proposed no upgrades or removals. The extracted package's launcher, desktop entry, user-level installation and removal passed in an isolated X11 session.
+
+## Version 0.5.5
+
+- The packaged launcher registered the three primary shortcuts in an isolated Cinnamon X11 session on first launch. The rollback removed the defaults, and running the session setup again respected the user's opt-out.
+- Unit tests verified that automatic setup preserves conflicting and subsequently edited shortcuts, and retains Cinnamon's native Alt+Space binding.

@@ -29,8 +29,7 @@ class Application(Gtk.Application):
         flags = Gio.ApplicationFlags.HANDLES_COMMAND_LINE if module in (None, "clipboard", "screen") else Gio.ApplicationFlags.FLAGS_NONE
         super().__init__(application_id=name, flags=flags)
         self.module = module
-        self.start_minimized = False
-        self.startup_timer = 0
+        self.background_startup = False
         self.clipboard_monitor = None
         self.picker_window = None
         self.clipboard_search = None
@@ -39,9 +38,9 @@ class Application(Gtk.Application):
     def do_command_line(self, invocation):
         operation = invocation.get_arguments()[1:2]
         if self.module is None and operation == ["startup"]:
-            if not self.get_windows():
-                self.start_minimized = True
-                self.activate()
+            if not self.get_windows() and not self.background_startup:
+                self.background_startup = True
+                self.hold()
             return 0
         if operation == ["snip"]:
             if not load()["enabled"]["screen"]:
@@ -75,6 +74,9 @@ class Application(Gtk.Application):
         Gtk.Application.do_shutdown(self)
 
     def do_activate(self):
+        if self.background_startup:
+            self.background_startup = False
+            GLib.idle_add(self.release)
         is_picker = self.module in ("clipboard", "emoji")
         previous = self.picker_window if is_picker else self.get_active_window()
         if is_picker:
@@ -88,7 +90,6 @@ class Application(Gtk.Application):
                     self.clipboard_search.grab_focus()
                 paste_x11.present_picker(previous)
                 return
-            self.cancel_startup_minimize(previous)
             previous.present()
             return
         title = "Emoji Picker" if self.module == "emoji" else MODULES[self.module][0] if self.module else "MintPower"
@@ -139,10 +140,6 @@ class Application(Gtk.Application):
             body.add(tools.text(str(error)))
         if is_picker:
             paste_x11.associate_picker(window, self.clipboard_target)
-        if self.start_minimized:
-            self.start_minimized = False
-            self.minimize_at_startup(window)
-            return
         window.show_all()
         if is_picker:
             if self.clipboard_search:
@@ -150,48 +147,6 @@ class Application(Gtk.Application):
             paste_x11.present_picker(window)
             return
         window.present()
-
-    def cancel_startup_minimize(self, window):
-        if self.startup_timer:
-            GLib.source_remove(self.startup_timer)
-            self.startup_timer = 0
-            self.restore_window_controls(window)
-
-    @staticmethod
-    def restore_window_controls(window):
-        window.set_opacity(1)
-        window.set_accept_focus(True)
-        window.set_focus_on_map(True)
-
-    def minimize_at_startup(self, window):
-        window.set_opacity(0)
-        window.set_accept_focus(False)
-        window.set_focus_on_map(False)
-        window.iconify()
-        window.show_all()
-
-        deadline = GLib.get_monotonic_time() + 2_000_000
-
-        def settle():
-            handle = window.get_window()
-            if not window.get_application():
-                self.startup_timer = 0
-                return GLib.SOURCE_REMOVE
-            if handle and handle.get_state() & Gdk.WindowState.ICONIFIED:
-                self.startup_timer = 0
-                self.restore_window_controls(window)
-                return GLib.SOURCE_REMOVE
-            if GLib.get_monotonic_time() >= deadline:
-                # A compositor may ignore iconify while the session is starting.
-                window.hide()
-                self.startup_timer = 0
-                self.restore_window_controls(window)
-                return GLib.SOURCE_REMOVE
-            window.iconify()
-            return GLib.SOURCE_CONTINUE
-
-        self.startup_timer = GLib.timeout_add(70, settle)
-        window.connect("destroy", lambda *_: self.cancel_startup_minimize(window))
 
     def settings(self, window, body, settings):
         def update(new):
@@ -371,7 +326,7 @@ class Application(Gtk.Application):
         desktop.add(hotkey_module)
         desktop.add(utility_shortcut)
         desktop.add(tools.button("Apply _utility shortcut", lambda _: action(apply_utility_shortcut)))
-        startup = Gtk.CheckButton(label="Start MintPower minimized at sign-in", active=settings["autostart"])
+        startup = Gtk.CheckButton(label="Start MintPower in the background at sign-in", active=settings["autostart"])
 
         def change_startup(widget):
             wanted = widget.get_active()

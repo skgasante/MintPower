@@ -147,7 +147,7 @@ Video requires X11. Audio and transcription require a PulseAudio-compatible audi
 
 Clipboard history closes after a paste, and reopening it reuses its existing window. Super+Period opens the single emoji picker, which stays open while you select more emoji. Super+Period from another window retargets the picker. Image and GIF rows show wide thumbnails beneath their pin and remove controls. GIF previews show a still frame, and pasting sends the original GIF to apps that accept it. The emoji picker uses one category icon row and opens tone choices beside emoji that support them. Category icons jump within one list, starting with Recents. Searching 100 finds 💯. An outside click dismisses the picker. Emoji insertion is silent. OCR and clipboard actions use small, local toasts that omit the contents. Screenshots and recordings keep native desktop notifications, which Cinnamon Do Not Disturb can suppress.
 
-When the Desktop setting is enabled, the settings window starts minimized at sign-in. Opening MintPower normally restores it. On the development machine this setting is now enabled.
+Enable background startup in the Desktop tab to launch MintPower at sign-in without a window or taskbar button. Open it from the menu or with Super+Shift+M when you need the settings window.
 
 ## Licensing
 

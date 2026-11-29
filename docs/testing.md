@@ -126,3 +126,8 @@ The screenshot toolbar and review now both label their text action OCR Text. The
 
 - The packaged launcher registered the three primary shortcuts in an isolated Cinnamon X11 session on first launch. The rollback removed the defaults, and running the session setup again respected the user's opt-out.
 - Unit tests verified that automatic setup preserves conflicting and subsequently edited shortcuts, and retains Cinnamon's native Alt+Space binding.
+
+
+## Background startup
+
+- `tests/check-startup` verifies that the sign-in and duplicate startup commands leave no window, a regular launch displays a window in the same process, and a later startup command leaves the manually opened window alone. Both Muffin and Metacity paths are supported.
